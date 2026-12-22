@@ -15,7 +15,7 @@ import WebKit
 ///   - `settings`  open this app's page in iPhone Settings
 ///
 /// App to page:
-///   - `window.__alertsEvent({ permission, token, env })`
+///   - `window.__alertsEvent({ permission, token, env, error })`
 ///   - `window.__alertOpen(data)` when an alert is tapped
 ///
 /// Alerts from the worker (`handleAlertScan` in worker-paste-this.js) arrive
@@ -32,6 +32,7 @@ final class AlertsBridge: NSObject, WKScriptMessageHandler {
 
     private var token = ""
     private var registering = false
+    private var registrationError = ""   // Apple's reason for refusing a token
     private var pageLoaded = false
     private var waitingTap: String?      // JSON of a tap that came before the page did
 
@@ -40,8 +41,10 @@ final class AlertsBridge: NSObject, WKScriptMessageHandler {
         guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
         switch cmd {
         case "status":
+            registering = false          // asked again, so try again
             report()
         case "enable":
+            registering = false
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in
                 Task { @MainActor in AlertsBridge.shared.report() }
             }
@@ -80,17 +83,20 @@ final class AlertsBridge: NSObject, WKScriptMessageHandler {
         let environment = "production"   // TestFlight and the App Store
         #endif
         call("window.__alertsEvent && window.__alertsEvent",
-             with: ["permission": permission, "token": token, "env": environment])
+             with: ["permission": permission, "token": token, "env": environment, "error": registrationError])
     }
 
     func registered(_ deviceToken: Data) {
         token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        registrationError = ""
         report()
     }
 
     func registrationFailed(_ error: Error) {
         // Always the case in some simulators, and without the push entitlement.
         print("PricePredictor: push registration failed: \(error.localizedDescription)")
+        registrationError = error.localizedDescription
+        report()                         // `registering` stays set, so this does not loop
     }
 
     // MARK: Showing one

@@ -7512,10 +7512,13 @@ async function _alHunts(scope) {
   }
   return out;
 }
-let _alSending = false;
+let _alSending = false, _alAgain = false;
 async function alertsSend({ force = false } = {}) {
   const c = _alCfg();
-  if (!c.on || _alSending || !cardData) return;
+  // Apple's token usually lands while the first send is still going out. Dropping
+  // that call left the worker with a watchlist and no phone to send to.
+  if (_alSending) { _alAgain = true; return; }
+  if (!c.on || !cardData) return;
   const sig = JSON.stringify([c.scope, c.off, _alPhone && _alPhone.token, wishlist.map(w => [w.id, w.grade, w.print, w.targetGBP])]);
   if (!force && sig === c.sig && Date.now() - (c.sent || 0) < ALERTS_RESEND_MS) return;
   _alSending = true;
@@ -7525,6 +7528,19 @@ async function alertsSend({ force = false } = {}) {
     if (d) { _alServer = d; _alSet({ sent: Date.now(), sig }); }
   } finally { _alSending = false; }
   renderAlertSettings();
+  if (_alAgain) { _alAgain = false; await alertsSend(); }
+}
+// The worker's own word on whether it knows this phone.
+const _alKnown = () => !!(_alServer && _alServer.phones > 0);
+async function _alTest() {
+  const go = () => _alCall('POST', null, '/alerts/test');
+  if (!_alKnown()) await alertsSend({ force: true });
+  let d = await go();
+  if (d && d.reason === 'no phone is registered') { await alertsSend({ force: true }); await new Promise(r => setTimeout(r, 2500)); d = await go(); }
+  if (d && d.sent) return 'Apple accepted it. It should arrive in a few seconds. If it does not, check that a Focus is not on and that banners are allowed for this app in iPhone Settings.';
+  if (d && d.reason === 'no phone is registered') return 'The worker has not caught up with this phone yet. Try again in a minute.';
+  if (d) return `Apple or the worker said no: ${d.reason || 'no reason given'}.`;
+  return _alErr === 'account' ? 'It did not go: sign in under Account first.' : 'It did not go: the worker did not answer.';
 }
 async function alertsRefresh() {
   const d = await _alCall('GET');
@@ -7555,11 +7571,16 @@ function renderAlertSettings() {
     : _alErr === 'worker' ? 'The worker needs updating before it can check eBay by itself. Until then you hear about target prices only.'
     : sv && sv.push === false ? 'The Apple push key is not set up yet. Until then you hear about target prices only.'
     : _alErr === 'down' ? 'Could not reach the worker just now.'
-    : !ready ? 'Waiting for the iPhone to finish registering.' : 'On. eBay UK is checked every 15 minutes; nothing is sent between 23:00 and 07:00.';
+    : !ready ? (ph && ph.error ? `Apple would not register this phone: ${ph.error}` : 'Waiting for the iPhone to finish registering.') : 'On. eBay UK is checked every 15 minutes; nothing is sent between 23:00 and 07:00.';
   const main = !app ? '' : denied ? btn('settings', 'Open iPhone Settings', true) : !c.on ? btn('on', 'Turn on', true) : btn('off', 'Turn off');
   const opt = (v, l, cur) => `<option value="${v}"${String(v) === String(cur) ? ' selected' : ''}>${l}</option>`;
   const run = sv && sv.last;
+  // Which step is missing. Shown until every one of them is done.
+  const steps = [['Notifications allowed', app && ph && ph.permission === 'granted'], ['Registered with Apple', !!(ph && ph.token)], ['Signed in', !!_workerAuth()],
+    ['Push key on the worker', !!(sv && sv.push)], ['Worker knows this phone', _alKnown()]];
+  const todo = app && c.on && steps.some(([, ok]) => !ok);
   host.innerHTML = `<div class="al-say"><p>${esc(say)}</p>${main}</div>
+    ${todo ? steps.map(([l, ok]) => `<div class="tools-display-row"><span class="tools-display-name">${l}</span><span class="al-run">${ok ? 'Done' : 'Not yet'}</span></div>`).join('') : ''}
     <div class="tools-display-row"><label class="tools-display-name" for="alScope">Look for</label><select id="alScope" class="currency-select">${opt('watch', 'Watchlist only', c.scope)}${opt('vintage', 'Watchlist and vintage holos', c.scope)}</select></div>
     <div class="tools-display-row"><label class="tools-display-name" for="alOff">Alert me at</label><select id="alOff" class="currency-select">${[0.15, 0.2, 0.25, 0.3].map(v => opt(v, `${v * 100}% under`, c.off)).join('')}</select></div>
     ${run ? `<div class="tools-display-row"><span class="tools-display-name">Last check</span><span class="al-run">${esc(_timeAgo(Date.now() - run.ts))}: ${run.new} new listings, ${run.matched} were your cards</span></div>` : ''}
@@ -7592,7 +7613,7 @@ function setupAlerts() {
   // The app answers here, and again whenever the permission or token changes.
   window.__alertsEvent = ev => {
     if (!ev) return;
-    _alPhone = { permission: ev.permission || 'unknown', token: ev.token || '', env: ev.env || '' };
+    _alPhone = { permission: ev.permission || 'unknown', token: ev.token || '', env: ev.env || '', error: ev.error || '' };
     renderAlertSettings();
     alertsSend().catch(() => {});
   };
@@ -7615,8 +7636,7 @@ function setupAlerts() {
     if (act === 'off') { _alSet({ on: false, sig: '' }); renderAlertSettings(); await _alCall('DELETE'); _alServer = null; renderAlertSettings(); }
     if (act === 'test') {
       _alMsg = 'Sending…'; renderAlertSettings();
-      const d = await _alCall('POST', null, '/alerts/test');
-      _alMsg = d && d.sent ? 'Sent. It should arrive in a few seconds.' : `It did not go: ${(d && d.reason) || 'the worker did not answer'}.`;
+      _alMsg = await _alTest();
       renderAlertSettings();
     }
   });

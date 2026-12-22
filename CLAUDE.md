@@ -731,6 +731,10 @@ run, 1,000 KV writes a day. `cards` come from the phone (`alertsSend`), because
 the worker has no catalogue.
 
 **The app side** is `AlertsBridge.swift`; the messages are listed at its top.
+Apple's token
+usually arrives while the watchlist is still being sent, so `alertsSend()` sends
+again afterwards; dropping it left the worker with no phone. Until every step is
+done, More > Settings > Alerts lists which one is missing.
 `alertsLocal()` runs inside `pkmBackgroundRefresh` and announces a watched card
 that has reached its target, which needs neither the worker nor a push key.
 
