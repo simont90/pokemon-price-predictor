@@ -61,6 +61,8 @@ each re-ranked the same cards. Old hashes still resolve through `go()`.
   can't beat a newer list on the server. Always go through `addToWatchlist` /
   `removeFromWatchlist` / `wlEntry`. Home groups it: Buy now, Getting close,
   Watching.
+- **Ideas → Slabs** lists slabs worth buying already graded, then raw cards
+  worth grading yourself. Both come from `slabOrRaw()`.
 - **Card page tabs:** Overview, Listings, Strategy, Details. Overview is the
   buy decision and must fit one screen. Grading lives in Strategy.
 - **Budget** is one row per month and restarts each calendar year
@@ -76,14 +78,19 @@ iPhone Duo in portrait (626 × 890) without scrolling, and closing the Duo
 | 600 and up | opened Duo: every column |
 | 821 and up | side navigation, card page in two columns |
 
-- Mark secondary columns, buttons and notes `.if-open`; never build a second
-  copy of a row for small screens.
+- Mark secondary columns, buttons and notes `.if-open` (`.if-shut` is the
+  reverse, for a shorter wording); never build a second copy of a row for small
+  screens.
 - Lists show as many rows as fit and offer "Show N more". `_fitRows(used, min)`
   and `_fitList(rows, used)` work it out from the window size, so they never
   force a layout. Both subtract `_barsHeight()`, the real safe areas plus the
   tab bar: the closed Duo has no top inset and 34px at the bottom, the opened
   one has its clock along the top. A new list page belongs in the `resize` handler beside them,
   or it keeps the old row count after a fold.
+- Tables drop columns by their **own** width, with container queries on
+  `#cvLadder`, `#holdGrid`, `#holdOutcomes` and `#oddsBlock`: landscape gives the
+  grade table about 450px beside the chart although the screen is 890.
+  `.ladder-x` is the column that goes first.
 - Every card list uses the one row: `.wl-row` (`_ideaRowHtml`, `_finderRow`).
 - New styles go in the "App shell and page system" layer at the end of
   style.css, with its tokens (`--fill`, `--line`, `--good`, `--bad`, `--warn`,
@@ -427,6 +434,7 @@ Excluded from sync (device-local):
 - `pkm-sync-prefs-v1`, `pkm-sync-pair-code`, `pkm-sync-endpoint`, `pkm-sync-meta`,
   `pkm-sync-last-hash` — the sync system's own state.
 - `pkm-price-sync-last-v1` — refresh timestamp.
+- `pc-facts-v1` — PSA counts and sales pace per card, re-read from the source.
 - `fx-rates-cache-v1` — 12h currency-rate cache. Deliberately unprefixed:
   rates are global, not user data. `init()` applies it synchronously and
   refreshes in the background — do **not** make startup await the FX API,
@@ -435,9 +443,10 @@ Excluded from sync (device-local):
 **Population data lives server-side, not here.** D1 `pop_history` is the
 durable store (one dated reading per card per day, written by `PUT /pop` and
 the daily cron); KV `pop:<cardId>` is only a 7-day cache. Read growth via
-`GET /pop-history?cardId=`. There is no automated pop source —
-`_fetchPikawizPop` is a stub returning `null`; pop arrives via the paste flow
-on the card view.
+`GET /pop-history?cardId=`. D1 only fills from the paste flow on the card view
+(`_fetchPikawizPop` is a stub returning `null`). For the grading odds the app
+reads PSA counts itself, from the price page it already fetches for a card, and
+keeps them in `pc-facts-v1` (see Odds below).
 
 The `localStorage.setItem` override in `app.js` auto-pushes any `pkm-*` write
 on a 4 s debounce. New synced keys "just work" as long as they follow the prefix.
@@ -574,6 +583,49 @@ An unsold grade is interpolated between its sold neighbours, or scaled from the
 nearest sold one. The ratio straight from the PSA 10 is only used when the
 PSA 10 is the only price there is. `computeHoldCore` passes `'unlimited'`
 because it is print-blind.
+
+## Odds: worth more in a year, and raw or slab (Dec 2026)
+
+Two questions, each with one function. Never compute either at a call site.
+
+**`priceOdds(card, key, { market, pay, print })` — is it worth more than I paid
+in a year?** `strategyOdds` and `gradeOddsNow` wrap it. It is the plain average
+of five real purchase years (`ODDS_BY_YEAR`, 2021 to 2025, by raw / PSA 1–9 /
+PSA 10), with the worst and best year always shown beside it.
+
+- Measured on 41 WOTC-era cards' monthly prices, 2020 to 2026, plus 22,241
+  one-year holds of raw cards of every era from 2024.
+- **The year decides more than the card.** Up a year later: 23% of 2021
+  purchases, 30% of 2022, 58% of 2023, 91% of 2024, 97% of 2025. A first model
+  that learned an average and a spread said 72% for 2021, where 11% happened.
+  So show the range; do not present the average alone as a forecast.
+- Momentum, dips and distance from the high barely separated winners (39–57%
+  within any one month). Do not add them back without a held-out test.
+- What did hold up: paying under the going rate (20% under is 82% against 58%
+  at market), new sets (`ODDS_NEW_SET`: 33% up from sets under 3 months old, 39%
+  at 3–6, 47% at 6–12, 76%+ after a year), and raw cards already up 65%+ in three
+  months (`ODDS_SPIKE`). A set under a year old never gets a Buy verdict.
+- **Not tested: modern slabs.** The page says so. Undated sets are not treated
+  as new.
+- Shown to the nearest 5%, "under 5%" and "over 95%" at the ends (`oddsText`).
+
+**`gradingOdds(card, variant, rungs, rawUSD)` — what does a raw copy bought
+unseen come back as?** PSA's counts from the price page, else the typical WOTC
+split (`ERA_GRADE_SHARE`), else a labelled guess.
+
+- PSA only sees copies someone chose to send, so 40% drop one grade. WOTC-era
+  and 10-year-old cards take that step **twice**: with one, grading an average
+  raw copy of those 41 cards returned 1.28 times its cost, which the market
+  would have closed. Two brings it to 1.01.
+- `_rawSellsLike`: where raw sells for a PSA 1–5 price, sellers know it is
+  played, so the odds keep stepping down to match. Fossil Gengar raw sells at a
+  PSA 2's price; PSA's counts alone would have called it a good submission.
+- `slabOrRaw()` turns that into never / slab / close / grade.
+
+`pc-facts-v1` (device-local, 400 cards) holds what `parsePCFacts()` reads off a
+price page: PSA counts, sales per 90 days, three-month raw move. One page per
+card per 30 days, only for cards being opened or refreshed. Never sweep the
+catalogue for it. `node test-odds.mjs` covers the reader and both functions.
 
 ## Popularity is a vote, and the vote is counted
 
@@ -919,20 +971,17 @@ taking the top one for both recommended PSA 9 at £1,161 over PSA 8 at £541.
 **Grading your own copy competes on arithmetic, not era.**
 `_gradingBreakEven()` finds the lowest grade whose slab is worth at least what
 the submission cost — below it you paid more than the card you ended up with.
-`_gradingBeatsBuying()` then requires **90%+ odds of reaching that grade**, plus
-a 10% margin against simply buying it.
+Every grade above it must cover the cost as well: a PSA 1 can outsell a PSA 4
+because someone wanted the oddity.
+`_gradingBeatsBuying()` then requires **90%+ odds of reaching that grade**. It
+asks `slabOrRaw()`, the same function that writes the sentence on the card page,
+so a medal cannot recommend a route the sentence advises against.
 
-**The gate has to apply to every card, and it needs a gem rate that was
-actually measured.** `_gradingBeatsBuying` originally ran only inside
-`_slabOnlyCandidates`, which fires on vintage sets alone, so on everything else
-`_pickCollectorEntry` took the grading route on price alone with no confidence
-check at all. `computeHoldCore` also falls back to `DEFAULT_GEM_RATE` (18%) for
-cards carrying no gem figure, so the EV rested on an assumption the tile did not
-show — the gem box reads a dash while the recommendation reads confident.
-`gemRateIsMeasured()` now gates it, and the chip says "gem rate assumed" when it
-is not. Check every print: overrides and pop are keyed by `popIdFor`, so a rate
-typed on 1st Edition reads as assumed back on Unlimited unless all prints are
-searched.
+**The odds must be known, on every card.** `gradingOdds()` says where its odds
+come from in `src`, and only `yours` (typed), `counts` (PSA's own) and
+`catalogue` may win a medal. `era` and `assumed` are typical figures and never
+do. An 18% default gem rate used to stand in silently, so Ancient Mew was
+recommended for grading on a guess.
 
 Test the break-even grade, not the median. The median only says you are more
 likely to win than lose, which is the wrong bar for a badge that means "this is

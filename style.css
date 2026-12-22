@@ -8178,9 +8178,6 @@ html { scroll-behavior: smooth; }
 }
 .compare-card-img,
 .lp-val { font-variant-numeric: tabular-nums; }
-.home-grading-raw { font-variant-numeric: tabular-nums; }
-.groi-good, .groi-ok, .groi-bad { font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 11px; font-weight: 600; }
-.groi-fee { font-variant-numeric: tabular-nums; }
 
 /* ── CSS layout containment: isolate re-render cost per section ── */
 .home-tab-group { contain: layout style; }
@@ -8239,100 +8236,6 @@ html { scroll-behavior: smooth; }
 #homeGradingListWishlist,
 #homeRecoGradingList { padding: 0 12px 12px; display: flex; flex-direction: column; gap: 10px; }
 
-.home-grading-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 10px 10px;
-  border-radius: 10px;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-[data-theme="dark"]  .home-grading-item { background: rgba(255,255,255,0.03); }
-[data-theme="dark"]  .home-grading-item:hover { background: rgba(255,255,255,0.06); }
-[data-theme="light"] .home-grading-item { background: rgba(0,0,0,0.025); }
-[data-theme="light"] .home-grading-item:hover { background: rgba(0,0,0,0.05); }
-
-.home-grading-item .home-card-art {
-  width: 52px; height: 72px; border-radius: 5px;
-  object-fit: cover; flex-shrink: 0;
-}
-
-.home-grading-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.home-grading-info .home-card-name { font-size: 13px; font-weight: 600; }
-.home-grading-raw { font-size: 11px; color: var(--text-muted); }
-
-/* 4-scenario grid: PSA 10/9 · ACE 10/9 */
-.home-grading-compare-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin-top: 4px;
-  font-size: 12px;
-}
-.groi-svc-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.groi-svc-label {
-  font-weight: 700;
-  font-size: 10px;
-  color: var(--text-muted);
-  letter-spacing: 0.05em;
-  min-width: 52px;
-}
-.groi-grade-pair {
-  display: flex;
-  gap: 8px;
-}
-.groi-grade-col {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-}
-.groi-grade-num {
-  font-size: 9px;
-  font-weight: 700;
-  color: var(--text-muted);
-  background: rgba(255,255,255,0.07);
-  border-radius: 3px;
-  padding: 1px 4px;
-  letter-spacing: 0.04em;
-}
-.groi-good { color: var(--good); }
-.groi-ok   { color: var(--accent); }
-.groi-bad  { color: var(--bad); }
-
-.home-grading-verdict {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 7px;
-  border-radius: 4px;
-  align-self: flex-start;
-  margin-top: 2px;
-}
-.groi-verdict-psa { background: rgba(74,158,255,0.15); color: #4a9eff; }
-.groi-verdict-ace { background: rgba(124,108,214,0.15); color: #9d8fe0; }
-
-/* Winner label in Compare row */
-.groi-winner-psa { color: #4a9eff; font-weight: 700; }
-.groi-winner-ace { color: #9d8fe0; font-weight: 700; }
-
-/* Fee annotation */
-.groi-fee { font-size: 10px; color: var(--text-muted); }
-
-/* "Worth it" line */
-.home-grading-worthit {
-  font-size: 11px;
-  margin-top: 2px;
-  font-style: italic;
-}
-.groi-worth-yes   { color: var(--good); }
-.groi-worth-maybe { color: var(--accent); }
-.groi-worth-no    { color: var(--bad); }
-
 /* View-more button (inline grade lists) */
 .grade-view-more-btn {
   display: block; width: calc(100% - 24px); margin: 0 12px 8px;
@@ -8351,46 +8254,6 @@ html { scroll-behavior: smooth; }
 @keyframes gradeOverlayFadeIn {
   from { opacity: 0; }
   to   { opacity: 1; }
-}
-.grade-modal-overlay {
-  position: fixed; inset: 0; background: rgba(0,0,0,0.65);
-  display: flex; align-items: flex-end; justify-content: center;
-  z-index: 9999; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
-  animation: gradeOverlayFadeIn 0.22s ease;
-}
-.grade-modal {
-  background: var(--bg-card); border-radius: 20px 20px 0 0;
-  width: 100%; max-width: 680px; max-height: 92dvh;
-  display: flex; flex-direction: column; overflow: hidden;
-  box-shadow: 0 -4px 40px rgba(0,0,0,0.4);
-  animation: gradeModalSlideUp 0.28s cubic-bezier(0.32, 0.72, 0, 1);
-}
-.grade-modal-header {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 16px 16px 10px; border-bottom: 1px solid var(--border); flex-shrink: 0;
-}
-.grade-modal-title { font-weight: 700; font-size: 15px; }
-.grade-modal-close {
-  background: none; border: none; color: var(--text-muted);
-  font-size: 20px; cursor: pointer; padding: 4px 8px; border-radius: 6px; line-height: 1;
-  transition: color 0.15s;
-}
-.grade-modal-close:hover { color: var(--text); }
-.grade-modal-sort-bar {
-  display: flex; gap: 6px; padding: 10px 14px; flex-shrink: 0;
-  border-bottom: 1px solid var(--border); flex-wrap: wrap;
-}
-.gm-sort-btn {
-  background: var(--bg-raised); border: none; border-radius: 16px;
-  font: 600 11px/1 var(--font-main); color: var(--text-muted);
-  padding: 6px 14px; cursor: pointer; white-space: nowrap; transition: background 0.15s, color 0.15s;
-}
-.gm-sort-btn.gm-sort-active { background: var(--accent); color: #111; }
-.grade-modal-list {
-  overflow-y: auto; flex: 1;
-  display: flex; flex-direction: column; gap: 8px;
-  padding: 10px 12px 32px;
-  -webkit-overflow-scrolling: touch;
 }
 
 /* ============================================================
@@ -8580,39 +8443,12 @@ html { scroll-behavior: smooth; }
 }
 
 /* ── Grading items: glass cards within the section ── */
-[data-theme="dark"] .home-grading-item {
-  background: rgba(255,255,255,0.045);
-  border: 1px solid rgba(255,255,255,0.08);
-  border-radius: 14px;
-}
-[data-theme="dark"] .home-grading-item:hover {
-  background: rgba(255,255,255,0.075);
-  border-color: rgba(255,255,255,0.12);
-}
 
 /* ── Grading card thumbnail: richer shadow ── */
-.home-grading-item .home-card-art {
-  box-shadow: 0 4px 14px rgba(0,0,0,0.55), 0 1px 3px rgba(0,0,0,0.4);
-  border-radius: 6px;
-}
 
 /* ── ROI values: slightly larger for instant scannability ── */
-.groi-good, .groi-ok, .groi-bad { font-size: 12px; }
 
 /* ── Grade modal: deep glass panel ── */
-.grade-modal {
-  background: rgba(11,12,20,0.84);
-  backdrop-filter: blur(44px) saturate(200%);
-  -webkit-backdrop-filter: blur(44px) saturate(200%);
-  border: 1px solid rgba(255,255,255,0.10);
-  border-bottom: none;
-  box-shadow: 0 -8px 64px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.09);
-}
-.grade-modal-overlay {
-  background: rgba(0,0,0,0.70);
-  backdrop-filter: blur(8px) saturate(160%);
-  -webkit-backdrop-filter: blur(8px) saturate(160%);
-}
 
 /* ── Count badges: accent halo ── */
 .home-count-badge {
@@ -8637,9 +8473,7 @@ html { scroll-behavior: smooth; }
 /* ── Rounder panel geometry (OS 27 window shapes) ── */
 .home-section-wrap  { border-radius: 20px !important; }
 .home-tab-group     { border-radius: 20px !important; }
-.grade-modal        { border-radius: 24px 24px 0 0 !important; }
 .home-card-tile     { border-radius: 18px; }
-.home-grading-item  { border-radius: 16px !important; }
 
 /* ── Stronger specular — "more uniform refraction, improved contrast" ── */
 [data-theme="dark"] .home-tab-group {
@@ -8713,9 +8547,6 @@ html[data-glass="default"] .glass-tint-btn svg { opacity: 0.7; }
 }
 
 /* ── Grade modal: rounder top with improved contrast ── */
-.grade-modal-header {
-  border-bottom: 1px solid rgba(255,255,255,0.09);
-}
 
 /* ── Section title: improved legibility on glass ── */
 [data-theme="dark"] .home-section-hd .home-section-title { color: rgba(255,255,255,0.88); }
@@ -12641,13 +12472,14 @@ html .card, html[data-theme="light"] .card, [data-theme="light"] .card {
 .wl-now > span { font-size: 12px; }
 .wl-move { width: 52px; }
 .wl-best { width: 66px; }
+.wl-odds { width: 72px; font-weight: 600; color: var(--text); }
 .wl-best b { font-size: 13px; }
 .wl-cap { font-size: 11px; color: var(--text-faint); }
 .wl-none { color: var(--text-faint); }
 .is-up { color: var(--good); } .is-down { color: var(--bad); }
 .wl-cols { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--text-faint); text-align: right; }
 .wl-cols > span:nth-child(1) { display: none; }
-.wl-cols > span:nth-child(2) { width: 52px; } .wl-cols > span:nth-child(3) { width: 66px; } .wl-cols > span:nth-child(4) { width: 96px; }
+.wl-cols > span:nth-child(2) { width: 52px; } .wl-cols > span:nth-child(3) { width: 72px; } .wl-cols > span:nth-child(4) { width: 66px; } .wl-cols > span:nth-child(5) { width: 96px; }
 .wl-eye, .wl-x {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
   width: 38px; height: 38px; border: 0; border-radius: 10px; background: none; color: var(--text-faint); cursor: pointer;
@@ -12739,10 +12571,18 @@ html .cv-hero { display: flex; align-items: center; gap: 12px; margin: 0 0 6px; 
 .cv-tile-in input[type="number"] { width: 100%; min-width: 0; min-height: 0; height: auto; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; text-decoration: underline dashed var(--text-faint) 1px; text-underline-offset: 4px; outline: 0; background: none; color: var(--text); font-family: var(--font); font-size: 17px; line-height: 1.2; font-weight: 700; -moz-appearance: textfield; }
 .cv-tile-in input::placeholder { color: var(--text-faint); font-weight: 600; }
 .cv-tile-in:focus-within { border-color: var(--accent); }
-.cv-timing { display: none; margin: 6px 0 0; font-size: 13px; line-height: 1.35; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cv-timing b { color: var(--text); } .cv-timing.is-warn b { color: var(--warn); }
+.cv-odds { display: block; width: 100%; margin: 5px 0 0; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; line-height: 19px; color: var(--text-muted); text-align: left; cursor: pointer; }
+.cv-odds > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-odds b { color: var(--text); font-weight: 600; }
+html .odds-block .ladder { margin-bottom: 4px; }
+.odds-n { display: inline-block; min-width: 58px; }
 .cv-tabs { margin: 6px 0 2px !important; }
 
+/* Tables shed columns by their own width: the same card page gives them 594px on
+   an opened Duo and about 400px beside the chart in landscape. */
+#cvLadder, #holdGrid, #holdOutcomes, #oddsBlock { container-type: inline-size; }
+@container (max-width: 640px) { .medal + .ladder-w { display: none; } }
+@container (max-width: 560px) { .ladder .if-open.ladder-x, .medal .if-open { display: none !important; } }
 .ladder { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .ladder th { padding: 5px 0 3px 8px; font-size: 12px; font-weight: 500; color: var(--text-faint); text-align: right; white-space: nowrap; }
 .ladder td { height: 30px; padding: 0 0 0 8px; border-top: 1px solid var(--line); text-align: right; color: var(--text); white-space: nowrap; }
@@ -12751,6 +12591,15 @@ html .cv-hero { display: flex; align-items: center; gap: 12px; margin: 0 0 6px; 
 .ladder tr.is-sel td { background: var(--fill); }
 .ladder tr.is-sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); padding-left: 9px; }
 .ladder tr.is-est td { color: var(--text-faint); }
+@container (max-width: 400px) {
+  .ladder { font-size: 13px; }
+  .ladder th:not(:first-child), .ladder td:not(:first-child) { padding-left: 6px; }
+  .medal { padding-left: 5px; padding-right: 5px; }
+}
+@container (max-width: 300px) {
+  .ladder .rt-bar, .ladder-odds { display: none; }
+  .odds td:first-child { white-space: normal; }
+}
 .ladder td.is-up { color: var(--good); } .ladder td.is-down { color: var(--bad); }
 .ladder-g { font-weight: 600; }
 .ladder-all { margin-left: 6px; min-height: 24px; font-size: 12px; vertical-align: baseline; }
@@ -13077,7 +12926,7 @@ html #pageTools .glass-tint-btn { font-size: 13px; }
   .cv-hero .cd-ph-price { font-size: 25px; }
   .cv-verdict { padding-right: 14px; }
   .cv-reason { font-size: 14px; }
-  .cv-timing { display: block; }
+  .if-shut { display: none !important; }
   .cv-bar .clang-tab.add-lang { display: inline-flex; align-items: center; justify-content: center; }
   .cv-v, .cv-tile-in input[type="number"] { font-size: 19px; }
   .ladder td { height: 28px; }
@@ -13109,7 +12958,7 @@ html #pageTools .glass-tint-btn { font-size: 13px; }
   .cv-reason { -webkit-line-clamp: 4; }
   .cv-verdict { align-items: flex-start; }
   .cv-reason { padding-top: 5px; }
-  .cv-timing { white-space: normal; }
+  .cv-odds > span { white-space: normal; }
 }
 @media (min-width: 1200px) {
   .cv-hero .card-images { width: 150px; }
@@ -13171,6 +13020,16 @@ html[data-nav-rail="left"]  .hdr-popup { right: auto !important; left: calc(var(
   html[data-nav-rail="left"]  .hdr-popup { right: max(8px, env(safe-area-inset-right, 0px)) !important; bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); }
 }
 html:is([data-nav-rail="right"], [data-nav-rail="left"]) .deal-toast { bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); }
+/* An opened Duo on its side is 626 tall: three groups of cards just fit. */
+@media (min-width: 821px) and (max-height: 640px) { .wl-sec > .wl-h { min-height: 28px; } .wl-sec { margin-bottom: 4px; } }
+
+/* The clock sits over the page once it scrolls, so the page passes behind a
+   solid strip instead of through it. Only as tall as the real inset: nothing
+   where there is no clock along the top. */
+body::before {
+  content: ''; position: fixed; z-index: 880; top: 0; left: 0; right: 0;
+  height: env(safe-area-inset-top, 0px); background: var(--bg); pointer-events: none;
+}
 @media (max-height: 560px) {
   html:is([data-nav-rail="right"], [data-nav-rail="left"]) .page-nav-btn { min-height: 44px; }
   html:is([data-nav-rail="right"], [data-nav-rail="left"]) .nav-lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

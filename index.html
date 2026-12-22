@@ -25,9 +25,9 @@
   <link rel="preload" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" as="style" onload="this.onload=null;this.rel='stylesheet'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"></noscript>
   <!-- Preload large data files so they start downloading during head parse -->
-  <link rel="preload" href="data/cards-db.js?v=20261222c" as="script">
-  <link rel="preload" href="data/sets-db.js?v=20261222c" as="script">
-  <link rel="stylesheet" href="style.css?v=20261222c">
+  <link rel="preload" href="data/cards-db.js?v=20261222d" as="script">
+  <link rel="preload" href="data/sets-db.js?v=20261222d" as="script">
+  <link rel="stylesheet" href="style.css?v=20261222d">
 </head>
 <body>
   <!-- PWA navigation bar — only visible when running as installed standalone app.
@@ -1205,6 +1205,7 @@
           <h2 id="holdHeadingTitle">Ways to buy it <span class="anchor-badge" id="holdAnchorBadge" style="display:none" title="No PSA 10 sale to work from, so it is estimated from the raw price">PSA 10 estimated</span></h2>
           <div class="hold-grid" id="holdGrid"></div>
           <div class="hold-outcomes" id="holdOutcomes"></div>
+          <div class="odds-block" id="oddsBlock"></div>
           <!-- ACE tier picker: always visible — both PSA and ACE strategies are always shown -->
           <button type="button" class="hold-ai-toggle" id="holdAiToggle" aria-expanded="false">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l1.09 3.26L16.5 6.5l-3.26 1.09L12 11l-1.09-3.26L7.5 6.5l3.26-1.09z"/><path d="M19 14l.73 2.18L22 17l-2.18.73L19 20l-.73-2.18L16 17l2.18-.73z"/></svg>
@@ -1954,7 +1955,7 @@
         <button class="seg-btn is-on" data-ideas="best" type="button" role="tab" aria-selected="true">Best buys</button>
         <button class="seg-btn" data-ideas="grade" type="button" role="tab" aria-selected="false">By grade</button>
         <button class="seg-btn" data-ideas="under" type="button" role="tab" aria-selected="false">Underrated</button>
-        <button class="seg-btn" data-ideas="grading" type="button" role="tab" aria-selected="false">Grading</button>
+        <button class="seg-btn" data-ideas="grading" type="button" role="tab" aria-selected="false">Slabs</button>
         <button class="seg-btn" data-ideas="avoid" type="button" role="tab" aria-selected="false">Avoid</button>
       </div>
       <div class="ideas-panel" data-ideas-panel="best">
@@ -2004,10 +2005,11 @@
         </div>
       </div>
       <div class="ideas-panel" data-ideas-panel="grading" hidden>
-        <h2 class="wl-h">From your watchlist <span class="wl-n" id="homeGradingCount"></span></h2>
-        <div id="homeGradingListWishlist"></div>
-        <h2 class="wl-h">From best buys <span class="wl-n" id="homeRecoGradingCount"></span></h2>
-        <div id="homeRecoGradingList"><div class="home-empty">Scanning…</div></div>
+        <h2 class="wl-h">Buy these already graded</h2>
+        <div id="slabsBuy"><div class="home-empty">Scanning…</div></div>
+        <h2 class="wl-h">Worth grading yourself</h2>
+        <div id="slabsGrade"></div>
+        <div id="slabsClose"></div>
         <section class="home-section-wrap" id="homeAiG10Wrap" style="display:none">
               <div class="home-section-hd">
                 <div class="home-section-title">
@@ -2349,9 +2351,9 @@
     </div>
   </div>
 
-  <script src="data/cards-db.js?v=20261222c"></script>
-  <script src="data/sets-db.js?v=20261222c"></script>
-  <script src="data/pokedex-db.js?v=20261222c"></script>
+  <script src="data/cards-db.js?v=20261222d"></script>
+  <script src="data/sets-db.js?v=20261222d"></script>
+  <script src="data/pokedex-db.js?v=20261222d"></script>
   <!-- Snapshot modal — screenshot-ready card summary -->
   <div class="snapshot-modal" id="snapshotModal" style="display:none" role="dialog" aria-modal="true" aria-label="Card snapshot">
     <div class="snapshot-backdrop" id="snapshotBackdrop"></div>
@@ -2365,7 +2367,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261222c"></script>
+  <script src="app.js?v=20261222d"></script>
   <script>
     if ('serviceWorker' in navigator) {
       // Defer SW registration until page is fully loaded to avoid competing
@@ -2390,23 +2392,6 @@
         <button class="card-ai-close" id="cardAiOverlayClose" type="button" aria-label="Close">&#x2715;</button>
       </div>
       <div class="card-ai-body" id="cardAiOverlayBody"></div>
-    </div>
-  </div>
-
-  <!-- Grade Analysis Modal -->
-  <div id="gradeModal" class="grade-modal-overlay" style="display:none" role="dialog" aria-modal="true" aria-labelledby="gradeModalTitle">
-    <div class="grade-modal">
-      <div class="grade-modal-header">
-        <span class="grade-modal-title" id="gradeModalTitle">Consider Grading</span>
-        <button class="grade-modal-close" id="gradeModalClose" aria-label="Close">&#x2715;</button>
-      </div>
-      <div class="grade-modal-sort-bar">
-        <button class="gm-sort-btn gm-sort-active" data-gmsort="roi-desc">ROI ↓</button>
-        <button class="gm-sort-btn" data-gmsort="roi-asc">ROI ↑</button>
-        <button class="gm-sort-btn" data-gmsort="price-desc">Price ↓</button>
-        <button class="gm-sort-btn" data-gmsort="price-asc">Price ↑</button>
-      </div>
-      <div class="grade-modal-list" id="gradeModalList"></div>
     </div>
   </div>
 </body>
