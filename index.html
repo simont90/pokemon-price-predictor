@@ -25,9 +25,9 @@
   <link rel="preload" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" as="style" onload="this.onload=null;this.rel='stylesheet'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"></noscript>
   <!-- Preload large data files so they start downloading during head parse -->
-  <link rel="preload" href="data/cards-db.js?v=20261222i" as="script">
-  <link rel="preload" href="data/sets-db.js?v=20261222i" as="script">
-  <link rel="stylesheet" href="style.css?v=20261222i">
+  <link rel="preload" href="data/cards-db.js?v=20261222j" as="script">
+  <link rel="preload" href="data/sets-db.js?v=20261222j" as="script">
+  <link rel="stylesheet" href="style.css?v=20261222j">
 </head>
 <body>
   <!-- PWA navigation bar — only visible when running as installed standalone app.
@@ -2375,35 +2375,6 @@
     </div>
   </div>
 
-  <script src="data/cards-db.js?v=20261222i"></script>
-  <script src="data/sets-db.js?v=20261222i"></script>
-  <script src="data/vintage-peers.js?v=20261222i"></script>
-  <script src="data/pokedex-db.js?v=20261222i"></script>
-  <!-- Snapshot modal — screenshot-ready card summary -->
-  <div class="snapshot-modal" id="snapshotModal" style="display:none" role="dialog" aria-modal="true" aria-label="Card snapshot">
-    <div class="snapshot-backdrop" id="snapshotBackdrop"></div>
-    <div class="snapshot-inner">
-      <div class="snapshot-modal-header">
-        <span class="snapshot-brand">Pokémon Price Predictor</span>
-        <button class="snapshot-close" id="snapshotClose" type="button" aria-label="Close">✕</button>
-      </div>
-      <div id="snapshotContent" class="snapshot-content"></div>
-      <p class="snapshot-hint">Take a screenshot on your device to save this</p>
-    </div>
-  </div>
-
-  <script src="pickups.js?v=20261222i"></script>
-  <script src="app.js?v=20261222i"></script>
-  <script>
-    if ('serviceWorker' in navigator) {
-      // Defer SW registration until page is fully loaded to avoid competing
-      // with critical resources during the initial page load.
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('sw.js').catch(() => {});
-      });
-    }
-  </script>
-
   <!-- Card AI Overlay -->
   <div id="cardAiOverlay" class="card-ai-overlay" style="display:none" role="dialog" aria-modal="true">
     <div class="card-ai-backdrop"></div>
@@ -2420,5 +2391,34 @@
       <div class="card-ai-body" id="cardAiOverlayBody"></div>
     </div>
   </div>
+
+  <script src="data/cards-db.js?v=20261222j"></script>
+  <script src="data/sets-db.js?v=20261222j"></script>
+  <script src="data/vintage-peers.js?v=20261222j"></script>
+  <script src="data/pokedex-db.js?v=20261222j"></script>
+  <!-- Snapshot modal — screenshot-ready card summary -->
+  <div class="snapshot-modal" id="snapshotModal" style="display:none" role="dialog" aria-modal="true" aria-label="Card snapshot">
+    <div class="snapshot-backdrop" id="snapshotBackdrop"></div>
+    <div class="snapshot-inner">
+      <div class="snapshot-modal-header">
+        <span class="snapshot-brand">Pokémon Price Predictor</span>
+        <button class="snapshot-close" id="snapshotClose" type="button" aria-label="Close">✕</button>
+      </div>
+      <div id="snapshotContent" class="snapshot-content"></div>
+      <p class="snapshot-hint">Take a screenshot on your device to save this</p>
+    </div>
+  </div>
+
+  <script src="pickups.js?v=20261222j"></script>
+  <script src="app.js?v=20261222j"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      // Defer SW registration until page is fully loaded to avoid competing
+      // with critical resources during the initial page load.
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('sw.js').catch(() => {});
+      });
+    }
+  </script>
 </body>
 </html>

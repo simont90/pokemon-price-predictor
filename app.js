@@ -26123,7 +26123,8 @@ function _setupCardAiOverlay() {
   const overlay = document.getElementById('cardAiOverlay');
   if (!overlay) return;
   document.getElementById('cardAiOverlayClose')?.addEventListener('click', _closeCardAiOverlay);
-  overlay.addEventListener('click', e => { if (e.target === overlay) _closeCardAiOverlay(); });
+  // The dimmed backdrop covers the overlay, so a tap outside the sheet lands on it.
+  overlay.addEventListener('click', e => { if (!e.target.closest('.card-ai-panel')) _closeCardAiOverlay(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && overlay.style.display !== 'none') _closeCardAiOverlay(); });
 }
 
