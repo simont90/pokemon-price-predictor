@@ -25,9 +25,9 @@
   <link rel="preload" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" as="style" onload="this.onload=null;this.rel='stylesheet'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"></noscript>
   <!-- Preload large data files so they start downloading during head parse -->
-  <link rel="preload" href="data/cards-db.js?v=20261222d" as="script">
-  <link rel="preload" href="data/sets-db.js?v=20261222d" as="script">
-  <link rel="stylesheet" href="style.css?v=20261222d">
+  <link rel="preload" href="data/cards-db.js?v=20261222e" as="script">
+  <link rel="preload" href="data/sets-db.js?v=20261222e" as="script">
+  <link rel="stylesheet" href="style.css?v=20261222e">
 </head>
 <body>
   <!-- PWA navigation bar — only visible when running as installed standalone app.
@@ -1827,7 +1827,8 @@
       <header class="pg-head"><h1 class="pg-title">Settings</h1></header>
       <div class="seg tools-inner-tab-bar" role="tablist" aria-label="Tools sections">
         <button class="seg-btn ptab ptab-active" data-toolstab="account" role="tab" aria-selected="true">Account</button>
-        <button class="seg-btn ptab" data-toolstab="quicksync" role="tab" aria-selected="false">Sync code</button>
+        <button class="seg-btn ptab" data-toolstab="alerts" role="tab" aria-selected="false">Alerts</button>
+        <button class="seg-btn ptab" data-toolstab="quicksync" role="tab" aria-selected="false">Sync<span class="if-open"> code</span></button>
         <button class="seg-btn ptab" data-toolstab="sync" role="tab" aria-selected="false">Prices</button>
         <button class="seg-btn ptab" data-toolstab="display" role="tab" aria-selected="false">Display</button>
         <button class="seg-btn ptab" data-toolstab="mapping" role="tab" aria-selected="false">EN/JP&nbsp;<span class="tools-map-badge" id="toolsMapBadge" style="display:none">0</span></button>
@@ -1839,6 +1840,7 @@
       <div id="toolsAccountPanel">
         <!-- auth content moved here on init -->
       </div>
+      <div id="toolsAlertsPanel" style="display:none"></div>
       <div id="toolsMappingPanel" style="display:none">
         <div id="toolsMappingMount"></div>
       </div>
@@ -1952,13 +1954,19 @@
         </div>
       </header>
       <div class="seg" id="ideasTabs" role="tablist" aria-label="Ideas">
-        <button class="seg-btn is-on" data-ideas="best" type="button" role="tab" aria-selected="true">Best buys</button>
-        <button class="seg-btn" data-ideas="grade" type="button" role="tab" aria-selected="false">By grade</button>
+        <button class="seg-btn is-on" data-ideas="pickups" type="button" role="tab" aria-selected="true">Pickups</button>
+        <button class="seg-btn" data-ideas="best" type="button" role="tab" aria-selected="false">Best<span class="if-open"> buys</span></button>
+        <button class="seg-btn" data-ideas="grade" type="button" role="tab" aria-selected="false"><span class="if-open">By grade</span><span class="if-shut">Grade</span></button>
         <button class="seg-btn" data-ideas="under" type="button" role="tab" aria-selected="false">Underrated</button>
         <button class="seg-btn" data-ideas="grading" type="button" role="tab" aria-selected="false">Slabs</button>
         <button class="seg-btn" data-ideas="avoid" type="button" role="tab" aria-selected="false">Avoid</button>
       </div>
-      <div class="ideas-panel" data-ideas-panel="best">
+      <div class="ideas-panel" data-ideas-panel="pickups">
+        <div class="list-note pk-note"><span id="pkStatus"></span><button class="wl-link" type="button" data-pk-alerts>Alerts</button><button class="pg-btn pg-btn-main" id="pkCheck" type="button" data-pk-check>Check eBay</button></div>
+        <div class="fit-list" id="pkList"></div>
+        <p class="rt-note" id="pkRecord"></p>
+      </div>
+      <div class="ideas-panel" data-ideas-panel="best" hidden>
         <div class="fit-list" id="ideasBest"></div>
         <section class="wl-sec" id="hTabPullbacks" style="display:none">
           <h2 class="wl-h">Pullbacks <span class="wl-note" id="homePullbacksSub"></span></h2>
@@ -2351,9 +2359,9 @@
     </div>
   </div>
 
-  <script src="data/cards-db.js?v=20261222d"></script>
-  <script src="data/sets-db.js?v=20261222d"></script>
-  <script src="data/pokedex-db.js?v=20261222d"></script>
+  <script src="data/cards-db.js?v=20261222e"></script>
+  <script src="data/sets-db.js?v=20261222e"></script>
+  <script src="data/pokedex-db.js?v=20261222e"></script>
   <!-- Snapshot modal — screenshot-ready card summary -->
   <div class="snapshot-modal" id="snapshotModal" style="display:none" role="dialog" aria-modal="true" aria-label="Card snapshot">
     <div class="snapshot-backdrop" id="snapshotBackdrop"></div>
@@ -2367,7 +2375,8 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261222d"></script>
+  <script src="pickups.js?v=20261222e"></script>
+  <script src="app.js?v=20261222e"></script>
   <script>
     if ('serviceWorker' in navigator) {
       // Defer SW registration until page is fully loaded to avoid competing

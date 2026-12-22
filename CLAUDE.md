@@ -61,10 +61,13 @@ each re-ranked the same cards. Old hashes still resolve through `go()`.
   can't beat a newer list on the server. Always go through `addToWatchlist` /
   `removeFromWatchlist` / `wlEntry`. Home groups it: Buy now, Getting close,
   Watching.
+- **Ideas → Pickups** (the tab it opens on) lists PSA slabs on eBay UK against
+  what they sell for. See "Pickups and phone alerts".
 - **Ideas → Slabs** lists slabs worth buying already graded, then raw cards
   worth grading yourself. Both come from `slabOrRaw()`.
 - **Card page tabs:** Overview, Listings, Strategy, Details. Overview is the
-  buy decision and must fit one screen. Grading lives in Strategy.
+  buy decision and must fit one screen. Grading lives in Strategy, and so does
+  **The punt**: the card read as a bet, at a price you can change.
 - **Budget** is one row per month and restarts each calendar year
   (`budgetMonths(year)`), then fits the watchlist into what is left.
 
@@ -130,8 +133,10 @@ style.css               # Single stylesheet, ~13k lines. The Dec 2026 layer at t
 data/cards-db.js        # 26k+ Pokémon cards (EN + JP), static.
 data/sets-db.js         # Set metadata (release date, pack counts, etc.).
 data/pokedex-db.js      # National Pokédex: normalised species name (EN + JP) → dex number.
+pickups.js              # Pickup rules and the odds table, shared by the site, the worker and the tests.
 worker-paste-this.js    # Latest Cloudflare Worker source — deploy via `npx wrangler deploy`.
 wrangler.toml           # Wrangler config: worker name, KV binding. Do not store secrets here.
+tools/setup-alerts.sh   # One command for the owner's Mac: push key into the worker, then deploy.
 ios/                    # iOS app: PricePredictor.xcodeproj wraps the live site in WKWebView (see ios/README.md).
 CLAUDE.md               # This file.
 ```
@@ -340,6 +345,10 @@ The worker is a single file: `worker-paste-this.js` in this repo. To change it:
     applied heuristic caching on top and kept serving a stale body for hours
     after a fix. Anything cached on purpose belongs in KV, not in a second
     invisible cache in front of it.
+- `GET | PUT | DELETE /alerts` → phone alerts for the signed-in account (JWT or
+  pair code): settings, phones, and the cards to look for. `POST /alerts/test`
+  sends one. `GET /slab-check?url=` reads the PSA label in a listing's photo;
+  signed in only, because each read costs money. See "Pickups and phone alerts".
 - `GET /ebay-item?url=` → one listing via the Browse API, priced or auction.
   `searchEbay` asks only for `FIXED_PRICE`, so auctions are invisible to the
   marketplace scan; this is the only path that sees them. eBay item URLs carry
@@ -378,6 +387,10 @@ The worker is a single file: `worker-paste-this.js` in this repo. To change it:
 - `APPLE_AUDIENCES` — optional, comma-separated. Overrides the accepted Sign
   in with Apple audiences (default: `com.simontariq.pokepredictor`,
   `com.simontariq.pokepredictor.web`).
+- `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` — Apple push key (the .p8 file's
+  contents), its ID and the team. Set by `tools/setup-alerts.sh`. Without them
+  the scan still runs and its finds show in Ideas → Pickups. `APNS_TOPIC`
+  optionally overrides the bundle id.
 - `POKEMONTCG_API_KEY` — optional. pokemontcg.io rate-limits Cloudflare's
   shared egress IPs hard on the anonymous tier; a free key from
   `dev.pokemontcg.io` removes that. `_pcgFetch` uses it when present.
@@ -426,6 +439,7 @@ Known synced keys:
 - `pkm-hold-overrides` — per-card grade-specific market price overrides.
 - `pkm-budget-max-gbp` — "Max per card" on Ideas (GBP, or 99999 = no limit).
 - `pkm-ace-prices-v1` — per-card ACE Grading sold prices by grade (10/9/8/7), keyed by card ID.
+- `pkm-pickups-log-v1` — every pickup called: price asked, going rate, odds, date. The track record.
 - `pkm-vintage-v1` — Vintage page targets: `{ targets: { cardId: { grade, owned } } }` (WOTC-era PSA hunt list).
 - `pkm-taste-recos-v1` — taste engine auto-adds: `{ cardId: { score, ts } }` — searched cards scoring ≥70 that joined the home recommendations.
 - `pkm-psa-links-v1` — pinned PSA reference page per card: `{ cardId: { url, ts } }`.
@@ -435,6 +449,8 @@ Excluded from sync (device-local):
   `pkm-sync-last-hash` — the sync system's own state.
 - `pkm-price-sync-last-v1` — refresh timestamp.
 - `pc-facts-v1` — PSA counts and sales pace per card, re-read from the source.
+- `pickups-v1` — what Pickups found and when each card was checked. `alerts-v1`,
+  `alerts-said-v1` — this phone's alert settings and what it has been told.
 - `fx-rates-cache-v1` — 12h currency-rate cache. Deliberately unprefixed:
   rates are global, not user data. `init()` applies it synchronously and
   refreshes in the background — do **not** make startup await the FX API,
@@ -587,6 +603,8 @@ because it is print-blind.
 ## Odds: worth more in a year, and raw or slab (Dec 2026)
 
 Two questions, each with one function. Never compute either at a call site.
+The table itself (`Pickups.BY_YEAR`) lives in `pickups.js`, because the worker
+needs it for alerts.
 
 **`priceOdds(card, key, { market, pay, print })` — is it worth more than I paid
 in a year?** `strategyOdds` and `gradeOddsNow` wrap it. It is the plain average
@@ -626,6 +644,65 @@ split (`ERA_GRADE_SHARE`), else a labelled guess.
 price page: PSA counts, sales per 90 days, three-month raw move. One page per
 card per 30 days, only for cards being opened or refreshed. Never sweep the
 catalogue for it. `node test-odds.mjs` covers the reader and both functions.
+
+## Pickups and phone alerts (Dec 2026)
+
+`pickups.js` holds every rule, as plain functions with no DOM, network or
+storage. The site loads it with a `<script>`, the worker imports it, the tests
+import it. **A change to it needs the cache buster and a worker deploy**, or the
+phone and the page will disagree. Nothing decides "is this a deal" anywhere else.
+
+- `identify(card, title)` — is the title this card, one PSA grade, one print.
+- `landed()` — what it costs in your hand. **eBay UK's Buy It Now price already
+  includes the buyer's fee** (£312.70 is a £300 card); adding it again was a bug
+  in `ebayDealVerdict`. Auctions still have it added.
+- `rateFrom(collectr, print, key, fx)` — the going rate: the latest price or the
+  middle of the last 90 days, whichever is lower.
+- `assess(listing, rate)` → `alert | check | good | fair | over | none`.
+- `labelCheck(card, grade, print, label)` — the photo's label against the title.
+- `punt({ key, market, pay })` — the bet. `record()` — the track record.
+
+**A title is not evidence.** On 3,439 live listings the three that looked
+cheapest were an Unlimited Snorlax titled 1st Edition, a Japanese Charizard
+titled 151 #199/165, and an ACE slab titled PSA 10. Only the photo showed it. So
+`assess` cannot return `alert` until the label has been read. If the label cannot
+be read the push still goes, and says to check the photo. Do not loosen this to
+get more alerts: most days there should be none.
+
+**Other sellers' prices are not a going rate.** The cheapest ask is typically
+1.15 times the last sale and the second 1.33 times. Judged against each other,
+ordinary listings look like bargains. A price that moved five times or fewer in
+90 days needs 10 points more off, because it hardly ever sells.
+
+**The punt** turns a gambler's checks into card ones: win chance (sold in a year
+for more than you paid, after eBay's 12.8%), the chance needed to break even,
+edge, average result, top price, payout, one-in-ten loss, stake, going rate as
+the line, form, time in hand. Measured on the same 41 cards as the odds.
+
+- **The edge is the price paid.** At the going rate a PSA 1 to 9 wins 42% and
+  averages +1%; a fifth under, 69% and +26%.
+- The verdict and top price leave out the best year, because 2025 alone carries
+  the average. "Needs a boom" means it only pays with another one.
+- The stake is a quarter of the Kelly figure, and never so much that a
+  one-in-ten result costs over a twentieth of the year's card budget. Plain Kelly
+  says bet everything, which is what a small sample does to it.
+- Form is shown and not counted. It did not predict anything.
+
+**The worker's scan** (`handleAlertScan`, every 15 minutes): the newest PSA
+vintage slabs, plus three watched cards in full so price cuts are caught. Each
+listing is judged once per price. A candidate then gets a fresh Collectr price, a
+seller check, and the label. Everything that costs money has a daily cap in
+`ALERT_CAPS`. Nothing is sent from 23:00 to 07:00 London time; overnight finds go
+at 07:00. Free-plan limits it is built around: 50 outside calls and 10 ms of CPU a
+run, 1,000 KV writes a day. `cards` come from the phone (`alertsSend`), because
+the worker has no catalogue.
+
+**The app side** is `AlertsBridge.swift`; the messages are listed at its top.
+`alertsLocal()` runs inside `pkmBackgroundRefresh` and announces a watched card
+that has reached its target, which needs neither the worker nor a push key.
+
+`test-pickups.mjs` has the real listings that fooled the titles.
+`test-alerts.mjs` runs the scan and the push with every service stubbed.
 
 ## Popularity is a vote, and the vote is counted
 

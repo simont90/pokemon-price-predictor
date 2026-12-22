@@ -12574,8 +12574,22 @@ html .cv-hero { display: flex; align-items: center; gap: 12px; margin: 0 0 6px; 
 .cv-odds { display: block; width: 100%; margin: 5px 0 0; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; line-height: 19px; color: var(--text-muted); text-align: left; cursor: pointer; }
 .cv-odds > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cv-odds b { color: var(--text); font-weight: 600; }
-html .odds-block .ladder { margin-bottom: 4px; }
-.odds-n { display: inline-block; min-width: 58px; }
+/* Pickups and phone alerts */
+.pk-note > span { flex: 1; min-width: 0; }
+.pk-note { margin-bottom: 4px; }
+.chip.punt-buy { display: inline-flex; align-items: center; background: var(--accent); color: var(--on-accent); text-decoration: none; }
+.al-say { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 11px; background: var(--fill); }
+.al-say p { flex: 1; margin: 0; font-size: 14px; line-height: 1.4; color: var(--text); }
+.al-say .pg-btn { flex: none; }
+.al-run { font-size: 13px; color: var(--text-muted); text-align: right; }
+
+/* The punt: a price you can change and what it does to the bet. */
+.punt-out { display: contents; }
+.punt-tiles .is-good .cv-v { color: var(--good); } .punt-tiles .is-bad .cv-v { color: var(--bad); }
+.chips.punt-quick { margin: 8px 0 2px; }
+html .punt-tiles .cv-tile-in input[type="number"] { padding: 0; border: 0; border-radius: 0; background: none; min-height: 0; height: auto; box-shadow: none; }
+@media (min-width: 600px) { .punt-tiles .cv-tile.if-open { display: flex !important; } .punt-tiles .cv-s .if-open { display: inline !important; } }
+.punt-l { margin: 0 0 4px; font-size: 13px; line-height: 1.4; color: var(--text-muted); } .punt-l b { color: var(--text); font-weight: 600; }
 .cv-tabs { margin: 6px 0 2px !important; }
 
 /* Tables shed columns by their own width: the same card page gives them 594px on
@@ -12598,7 +12612,6 @@ html .odds-block .ladder { margin-bottom: 4px; }
 }
 @container (max-width: 300px) {
   .ladder .rt-bar, .ladder-odds { display: none; }
-  .odds td:first-child { white-space: normal; }
 }
 .ladder td.is-up { color: var(--good); } .ladder td.is-down { color: var(--bad); }
 .ladder-g { font-weight: 600; }

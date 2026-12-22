@@ -55,8 +55,12 @@ final class WebViewModel: NSObject, ObservableObject {
         let appleSignIn = AppleSignInBridge()
         config.userContentController.add(appleSignIn, name: AppleSignInBridge.messageName)
 
+        // window.webkit.messageHandlers.alerts — phone alerts.
+        config.userContentController.add(AlertsBridge.shared, name: AlertsBridge.messageName)
+
         webView = ChromeAwareWebView(frame: .zero, configuration: config)
         appleSignIn.webView = webView
+        AlertsBridge.shared.webView = webView
 
         // The web app manages its own history via pushState / popstate.
         webView.allowsBackForwardNavigationGestures = false
@@ -237,6 +241,7 @@ extension WebViewModel: WKNavigationDelegate {
         hasLoadedOnce = true
         lastGeometryJS = ""   // a new document has none of the old attributes
         pushStatusBarGeometry()
+        AlertsBridge.shared.pageDidLoad()
     }
 
     func webView(_ webView: WKWebView, didFail _: WKNavigation!, withError error: Error) {

@@ -10,6 +10,7 @@ const ctx = vm.createContext({
   Map, Set, Math, Date, JSON, console, setsData: sets, _popDataCache: new Map(), gem: {}, facts: {}, trend: {},
   localStorage: { getItem: () => null, setItem() {} }, _sigCache: new Map(), _hcCache: new Map(),
 });
+vm.runInContext(readFileSync(new URL('./pickups.js', import.meta.url), 'utf8'), ctx);
 vm.runInContext(`
   const BUY_SELL_FRICTION = 0.128, UK_RAW_SHIPPING_GBP = 5, ONLINE_BUY_GEM_PENALTY = 0.6, DEFAULT_GEM_RATE = 0.18, GRADING_CONFIDENCE_MIN = 0.90;
   const SUBGEM_DISTRIBUTION = { 9: .55, 8: .30, 7: .10, rawLike: .05 };

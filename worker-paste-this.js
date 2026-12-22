@@ -1,4 +1,5 @@
 import puppeteer from "@cloudflare/puppeteer";
+import './pickups.js';   // the pickup rules, shared with the site: globalThis.Pickups
 
 /**
  * Pokémon Price Predictor — Marketplace Scanner Worker
@@ -1180,6 +1181,8 @@ async function handle(request, env, ctx) {
   if (url.pathname === '/prices') return handlePricesBatch(request, env, url);
   if (url.pathname === '/collectr') return handleCollectr(request, env, url);
   if (url.pathname === '/collectr-find') return handleCollectrFind(request, env, url);
+  if (url.pathname === '/alerts' || url.pathname === '/alerts/test') return handleAlerts(request, env, url);
+  if (url.pathname === '/slab-check') return handleSlabCheck(request, env, url);
   if (url.pathname === '/ebay-item') return handleEbayItem(request, env, url);
   if (url.pathname === '/pop')   return handlePopQuery(request, env, url);
   if (url.pathname === '/pop-history') return handlePopHistory(request, env, url);
@@ -3865,6 +3868,368 @@ async function handlePriceWarm(request, env, url) {
   return new Response(raw, { headers: { ...ch, 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' } });
 }
 
+// =============================================================
+// Pickup alerts
+// =============================================================
+//
+// Every quarter of an hour: read the newest PSA slabs on eBay UK, keep the ones
+// that are a card the owner is after, and push the few that are really cheap.
+// The judging is pickups.js, the same file the site uses.
+//
+// KV:  alerts:index            who has alerts on
+//      alerts:cfg:<account>    settings, phones and the cards to look for, sent by the site
+//      alerts:state:<account>  listings already seen, what was found, the last check
+//      slab:v1:<item id>       what the label in a listing's photo says
+//
+// Everything that costs money is counted by the day and stops at a cap:
+// labels (Anthropic, about a penny each), fresh prices (Collectr, two credits).
+const PICK = globalThis.Pickups;
+const ALERT_USERS_MAX = 5, ALERT_HUNTS_MAX = 260, ALERT_BODY_MAX = 400000, ALERT_SEEN_MAX = 1500, ALERT_FINDS_MAX = 40;
+const ALERT_CAPS = { push: 6, rate: 4, label: 60, labelAlert: 12, test: 20 };
+const ALERT_HOLD_MS = 10 * 3600000;                 // a find made overnight is still worth telling at 07:00
+const PICKUP_QUERIES = ['psa pokemon (jungle,fossil,rocket,"base set",gym)', 'psa pokemon (neo,expedition,aquapolis,skyridge,legendary)'];
+
+async function _kvJson(env, key, fallback) {
+  try { const raw = await env.SYNC_KV.get(key); return raw ? JSON.parse(raw) : fallback; } catch { return fallback; }
+}
+const _kvPut = (env, key, value, ttl) => env.SYNC_KV.put(key, JSON.stringify(value), ttl ? { expirationTtl: ttl } : undefined);
+
+// True, and counted, while today's allowance for `what` lasts.
+async function _spend(env, what, now = Date.now()) {
+  const key = `alerts:count:${what}:${new Date(now).toISOString().slice(0, 10)}`;
+  const n = (await _kvJson(env, key, 0)) || 0;
+  if (n >= ALERT_CAPS[what]) return false;
+  await _kvPut(env, key, n + 1, 3 * 86400);
+  return true;
+}
+const _pushReady = env => !!(env.APNS_KEY && env.APNS_KEY_ID && env.APNS_TEAM_ID);
+
+function _cleanHunts(list) {
+  const num = v => (Number.isFinite(+v) ? +v : 0), str = (v, n) => String(v ?? '').slice(0, n), out = [];
+  for (const h of (Array.isArray(list) ? list : []).slice(0, ALERT_HUNTS_MAX)) {
+    if (!h || !h.i || !h.n || !h.cn) continue;
+    const p = {};
+    for (const k of Object.keys(h.p || {}).slice(0, 40)) {
+      if (/^psa(10|[1-9])\|(unlimited|1sted|shadowless)$/.test(k) && Array.isArray(h.p[k])) p[k] = h.p[k].slice(0, 3).map(num);
+    }
+    const o = { i: str(h.i, 60), n: str(h.n, 80), s: str(h.s, 80), cn: str(h.cn, 12), ct: num(h.ct), y: num(h.y), lang: str(h.lang || 'EN', 4), a: h.a ? 1 : 0, p };
+    if (h.w) o.w = 1;
+    if (Array.isArray(h.t) && num(h.t[2]) > 0) o.t = [str(h.t[0], 6), str(h.t[1], 12), num(h.t[2])];
+    out.push(o);
+  }
+  return out;
+}
+
+// GET, PUT and DELETE /alerts
+async function handleAlerts(request, env, url) {
+  const ch = { ...corsHeaders(request), 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+  if (!env.SYNC_KV) return _jsonResp(503, { error: 'Not configured' }, ch);
+  const auth = await resolveMcpAuth(request, env);
+  if (auth.error) return _jsonResp(401, { error: auth.error }, ch);
+  const who = auth.kvKey, cfgKey = `alerts:cfg:${who}`, stateKey = `alerts:state:${who}`;
+  const index = await _kvJson(env, 'alerts:index', []);
+
+  if (url.pathname === '/alerts/test') {
+    if (request.method !== 'POST') return _jsonResp(405, { error: 'POST only' }, ch);
+    const cfg = await _kvJson(env, cfgKey, null);
+    if (!_pushReady(env)) return _jsonResp(200, { sent: false, reason: 'the Apple push key is not set up' }, ch);
+    if (!cfg || !(cfg.devices || []).length) return _jsonResp(200, { sent: false, reason: 'no phone is registered' }, ch);
+    if (!(await _spend(env, 'test'))) return _jsonResp(200, { sent: false, reason: 'too many tests today' }, ch);
+    const res = await _pushAll(env, cfgKey, cfg, { title: 'Alerts are working', body: 'This is what a pickup will look like. Tap one to see the odds at that price.' });
+    return _jsonResp(200, res.sent ? { sent: true } : { sent: false, reason: res.reason || 'Apple refused it' }, ch);
+  }
+
+  if (request.method === 'DELETE') {
+    await Promise.all([env.SYNC_KV.delete(cfgKey), env.SYNC_KV.delete(stateKey)]);
+    if (index.includes(who)) await _kvPut(env, 'alerts:index', index.filter(k => k !== who));
+    return _jsonResp(200, { on: false }, ch);
+  }
+
+  let cfg = await _kvJson(env, cfgKey, null);
+  if (request.method === 'PUT') {
+    const raw = await request.text();
+    if (raw.length > ALERT_BODY_MAX) return _jsonResp(413, { error: 'Too many cards.' }, ch);
+    let b; try { b = JSON.parse(raw); } catch { return _jsonResp(400, { error: 'Invalid JSON.' }, ch); }
+    if (!index.includes(who)) {
+      if (index.length >= ALERT_USERS_MAX) return _jsonResp(409, { error: 'Alerts are full.' }, ch);
+      await _kvPut(env, 'alerts:index', [...index, who]);
+    }
+    const devices = ((cfg && cfg.devices) || []).filter(d => d && d.token);
+    const d = b.device;
+    if (d && /^[0-9a-f]{64,200}$/i.test(d.token || '')) {
+      const at = devices.findIndex(x => x.token === d.token);
+      if (at >= 0) devices.splice(at, 1);
+      devices.unshift({ token: d.token, env: d.env === 'sandbox' ? 'sandbox' : 'production' });
+    }
+    cfg = { on: true, scope: b.scope === 'watch' ? 'watch' : 'vintage', off: Math.min(0.5, Math.max(0.1, +b.off || 0.2)),
+      fx: +b.fx > 0.3 && +b.fx < 2 ? +b.fx : 0.79, hunts: _cleanHunts(b.hunts), devices: devices.slice(0, 4), ts: Date.now() };
+    await _kvPut(env, cfgKey, cfg);
+  } else if (request.method !== 'GET') return _jsonResp(405, { error: 'GET, PUT or DELETE' }, ch);
+
+  const st = await _kvJson(env, stateKey, {});
+  return _jsonResp(200, { on: !!(cfg && cfg.on), push: _pushReady(env), labels: !!env.ANTHROPIC_API_KEY,
+    phones: cfg ? cfg.devices.length : 0, cards: cfg ? cfg.hunts.length : 0, last: st.last || null, finds: st.finds || [] }, ch);
+}
+
+// PSA slabs on eBay UK. The graded filter and the category are dropped if eBay
+// objects to them, since the titles are checked anyway.
+async function _ebaySlabs(env, q, { sort = 'newlyListed', limit = 200 } = {}) {
+  const token = await getEbayToken(env);
+  const ask = async strict => {
+    const url = new URL(EBAY_BROWSE_URL);
+    url.searchParams.set('q', q);
+    url.searchParams.set('limit', String(limit));
+    url.searchParams.set('sort', sort);
+    if (strict) url.searchParams.set('category_ids', '183454');
+    url.searchParams.set('filter', ['buyingOptions:{FIXED_PRICE}', 'price:[15..9000]', 'priceCurrency:GBP', 'itemLocationCountry:GB', ...(strict ? ['conditionIds:{2750}'] : [])].join(','));
+    return fetch(url.toString(), { headers: { Authorization: `Bearer ${token}`, 'X-EBAY-C-MARKETPLACE-ID': 'EBAY_GB', Accept: 'application/json' } });
+  };
+  let res = await ask(true);
+  if (res.status === 400) res = await ask(false);
+  if (!res.ok) throw new Error(`eBay ${res.status}`);
+  return ((await res.json()).itemSummaries || []).map(it => ({
+    id: it.legacyItemId || (String(it.itemWebUrl || '').match(/\/itm\/(\d+)/) || [])[1] || '',
+    title: it.title || '', price: parseFloat(it.price?.value || '0'), currency: it.price?.currency || 'GBP',
+  })).filter(x => x.id && x.price > 0 && x.currency === 'GBP');
+}
+
+// The going rate now, from Collectr. A price it already has today is free.
+async function _freshRate(env, h, key, print, fx) {
+  if (!env.COLLECTR_TOKEN) return null;
+  const u = new URL('https://worker/collectr');
+  u.searchParams.set('cardId', h.i); u.searchParams.set('set', h.s); u.searchParams.set('number', h.cn); u.searchParams.set('variant', print);
+  const pid = await env.SYNC_KV.get(`collectr:pid:${h.i}`).catch(() => null);
+  const have = pid && await env.SYNC_KV.get(`collectr:data:v2:${pid}`).catch(() => null);
+  if (!have && !(await _spend(env, 'rate'))) return null;
+  try {
+    const d = await (await handleCollectr(new Request(u), env, u)).json();
+    return d && d.found && d.priced !== false ? PICK.rateFrom(d, print, key, fx) : null;
+  } catch { return null; }
+}
+
+const SLAB_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  required: ['readable', 'grader', 'grade', 'number', 'name', 'language', 'first_edition', 'shadowless'],
+  properties: {
+    readable: { type: 'boolean', description: 'Whether the printed label can be read well enough to be sure of the other answers' },
+    grader: { type: 'string', enum: ['PSA', 'ACE', 'CGC', 'BGS', 'SGC', 'TAG', 'OTHER', ''], description: 'The company named on the label, or empty if there is no graded slab in the photo' },
+    grade: { type: 'string', description: 'The number only, such as 9 or 8.5' },
+    number: { type: 'string', description: 'The card number as printed on the label, without the # sign' },
+    name: { type: 'string', description: 'The card name line of the label' },
+    language: { type: 'string', description: 'Japanese if the label says Japanese, JPN or JP; any other language it names; otherwise English' },
+    first_edition: { type: 'boolean', description: 'True only if the label itself says 1ST EDITION' },
+    shadowless: { type: 'boolean', description: 'True only if the label itself says SHADOWLESS' },
+  },
+};
+
+// What the label in the photo says. Null when it cannot be read or afforded.
+async function _readSlab(env, id, image, cap) {
+  const key = `slab:v1:${id}`, known = await _kvJson(env, key, null);
+  if (known) return known;
+  if (!env.ANTHROPIC_API_KEY || !/^https:\/\/i\.ebayimg\.com\//.test(image || '')) return null;
+  if (!(await _spend(env, 'label')) || (cap && !(await _spend(env, cap)))) return null;
+  const big = image.replace(/s-l\d+(\.\w+)$/, 's-l1600$1');
+  const ask = source => fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'anthropic-beta': 'server-side-fallback-2026-07-01' },
+    body: JSON.stringify({
+      model: 'claude-opus-5-6', max_tokens: 2000, fallbacks: 'default',
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: SLAB_SCHEMA } },
+      messages: [{ role: 'user', content: [
+        { type: 'image', source },
+        { type: 'text', text: 'This is the main photo of an online listing for a graded Pokémon card. Read the grading company’s printed label at the top of the slab and report what it says. Go by the label alone: sellers often put the wrong set, print or grade in the title, and finding that out is the point. If the label is blurred, cut off or missing, set readable to false.' },
+      ] }],
+    }),
+  });
+  try {
+    let r = await ask({ type: 'url', url: big });
+    if (r.status === 400) {                         // the photo host may refuse; send the picture itself
+      const img = await fetch(big), type = (img.headers.get('content-type') || 'image/jpeg').split(';')[0];
+      if (!img.ok) return null;
+      r = await ask({ type: 'base64', media_type: type, data: Buffer.from(await img.arrayBuffer()).toString('base64') });
+    }
+    const d = r.ok ? await r.json() : null;
+    if (!d || d.stop_reason !== 'end_turn') return null;
+    const label = JSON.parse(d.content.filter(b => b.type === 'text').pop().text);
+    await _kvPut(env, key, label, 60 * 86400);
+    return label;
+  } catch { return null; }
+}
+
+const _listingFacts = async (env, id) => {
+  const u = new URL('https://worker/ebay-item'); u.searchParams.set('url', `https://www.ebay.co.uk/itm/${id}`);
+  try { return await (await handleEbayItem(new Request(u), env, u)).json(); } catch { return null; }
+};
+
+// GET /slab-check?url=<ebay listing>  signed in, because it costs money
+async function handleSlabCheck(request, env, url) {
+  const ch = { ...corsHeaders(request), 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+  const auth = await resolveMcpAuth(request, env);
+  if (auth.error) return _jsonResp(401, { error: auth.error }, ch);
+  const id = (String(url.searchParams.get('url') || '').match(/\/itm\/(?:[^/]*\/)?(\d{9,14})/) || [])[1];
+  if (!id) return _jsonResp(400, { error: 'Pass url= with an eBay listing.' }, ch);
+  let label = await _kvJson(env, `slab:v1:${id}`, null);
+  if (!label) { const d = await _listingFacts(env, id); label = d && d.image ? await _readSlab(env, id, d.image) : null; }
+  return _jsonResp(200, { label }, ch);
+}
+
+const _londonHour = now => +new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hourCycle: 'h23' }).format(now);
+const _pounds = v => '£' + Math.round(v).toLocaleString('en-GB');
+
+async function handleAlertScan(env, now = Date.now()) {
+  if (!env.SYNC_KV || !env.EBAY_CLIENT_ID) return;
+  const index = await _kvJson(env, 'alerts:index', []);
+  if (!index.length) return;
+  const fresh = new Map(), errors = [];
+  for (const q of PICKUP_QUERIES) {
+    try { for (const l of await _ebaySlabs(env, q)) fresh.set(l.id, l); } catch (e) { errors.push(e.message); }
+  }
+  for (const who of index.slice(0, ALERT_USERS_MAX)) {
+    try { await _scanFor(env, who, [...fresh.values()], errors, now); } catch (e) { console.log('alert scan', e.message); }
+  }
+}
+
+async function _scanFor(env, who, newest, errors, now) {
+  const cfgKey = `alerts:cfg:${who}`, stateKey = `alerts:state:${who}`;
+  const [cfg, st] = await Promise.all([_kvJson(env, cfgKey, null), _kvJson(env, stateKey, {})]);
+  if (!cfg || !cfg.on || !cfg.hunts.length) return;
+  const seen = new Set(st.seen || []), finds = st.finds || [], want = cfg.off || PICK.RULES.off;
+
+  // Three watched cards a run in full: that is what catches a price being cut.
+  const watched = cfg.hunts.filter(h => h.w), listings = new Map(newest.map(l => [l.id, l]));
+  let turn = st.turn || 0;
+  for (let k = 0; k < Math.min(3, watched.length); k++) {
+    const h = watched[turn++ % watched.length];
+    try { for (const l of await _ebaySlabs(env, `${h.n.replace(/[^\p{L}\p{N} -]/gu, ' ')} ${h.cn} ${h.ct || ''} PSA`.replace(/\s+/g, ' ').slice(0, 95), { sort: 'price', limit: 50 })) listings.set(l.id, l); }
+    catch (e) { errors.push(e.message); }
+  }
+
+  // By card number first, so each title is only read against the few cards it could be.
+  const byNo = new Map();
+  for (const h of cfg.hunts) { const n = parseInt(h.cn, 10); if (!byNo.has(n)) byNo.set(n, []); byNo.get(n).push(h); }
+  const hits = [], asks = new Map();
+  let fresh = 0;
+  for (const l of listings.values()) {
+    const mark = `${l.id}:${Math.round(l.price)}`, isNew = !seen.has(mark);
+    if (isNew) { seen.add(mark); fresh++; }
+    const nums = new Set([...l.title.matchAll(/\d{1,3}/g)].map(m => +m[0]));
+    for (const n of nums) for (const h of byNo.get(n) || []) {
+      const hit = PICK.identify(h, l.title);
+      if (!hit.ok) continue;
+      const k = `${h.i}|${hit.g}|${hit.print}`;
+      if (!asks.has(k)) asks.set(k, []);
+      asks.get(k).push(l.price);
+      if (isNew) hits.push({ h, l, g: hit.g, print: hit.print, k });
+    }
+  }
+
+  // Cheap against the price the phone sent, or at the owner's own target.
+  const cands = [];
+  for (const x of hits) {
+    const key = 'psa' + x.g, own = x.h.p[`${key}|${x.print}`], plain = x.h.p[`${key}|unlimited`], pay = PICK.landed({ price: x.l.price, country: 'GB' });
+    const rough = own ? own[0] : plain ? plain[0] : 0, target = x.h.t && x.h.t[0] === key && x.h.t[1] === x.print ? x.h.t[2] : 0;
+    if (!(target && pay <= target) && !(rough && pay <= rough * (1 - want) * 1.1)) continue;
+    const rest = asks.get(x.k).filter(p => p !== x.l.price).sort((a, b) => a - b);
+    cands.push({ ...x, key, pay, target, own, plain: plain ? plain[0] : 0, nextAsk: rest[0] || 0, rough: rough ? 1 - pay / rough : 0 });
+  }
+  cands.sort((a, b) => b.rough - a.rough);
+  for (const c of cands.slice(0, 4)) {
+    const f = await _judge(env, c, cfg, want, now).catch(() => null);
+    if (f) finds.unshift(f);
+  }
+
+  const hour = _londonHour(now), day = new Date(now).toISOString().slice(0, 10);
+  if (hour >= 7 && hour < 23 && _pushReady(env) && cfg.devices.length) {
+    for (const f of finds.filter(x => x.tell && !x.told && now - x.ts < ALERT_HOLD_MS).sort((a, b) => (b.off || 0) - (a.off || 0)).slice(0, 3)) {
+      if (!(await _spend(env, 'push', now))) break;
+      const res = await _pushAll(env, cfgKey, cfg, _alertText(f), f);
+      if (res.sent) f.told = day; else { errors.push('push: ' + res.reason); break; }
+    }
+  }
+  await _kvPut(env, stateKey, { seen: [...seen].slice(-ALERT_SEEN_MAX), finds: finds.slice(0, ALERT_FINDS_MAX), turn: watched.length ? turn % watched.length : 0,
+    last: { ts: now, new: fresh, matched: hits.length, cheap: cands.length, errors: errors.slice(0, 3) } });
+}
+
+// One listing that looks cheap: the real price, the seller, then the label.
+async function _judge(env, c, cfg, want, now) {
+  const { h, l, g, key, print } = c;
+  const d = await _listingFacts(env, l.id);
+  if (d && d.price > 0 && d.currency === 'GBP') c.pay = PICK.landed({ price: +d.price, shipping: d.shipping != null ? +d.shipping : null, country: 'GB' });
+  const own = c.own ? { sold: c.own[0], soldTs: c.own[1] * 1000, moves: c.own[2] < 0 ? null : c.own[2] } : {};
+  const ref = { ...((await _freshRate(env, h, key, print, cfg.fx)) || own), unlimited: print === 'unlimited' ? 0 : c.plain };
+  const at = { pay: c.pay, print, nextAsk: c.nextAsk, sellerPct: d && d.seller_feedback_pct != null ? +d.seller_feedback_pct : null, sellerScore: d && d.seller_feedback_score != null ? +d.seller_feedback_score : null };
+  const seller = (at.sellerPct == null || at.sellerPct >= PICK.RULES.minPct) && (at.sellerScore == null || at.sellerScore >= PICK.RULES.minScore);
+  let v = PICK.assess(at, ref, { now, off: want });
+  const atTarget = c.target > 0 && c.pay <= c.target && seller;
+  if (v.unread || atTarget) {
+    const label = await _readSlab(env, l.id, d && d.image, 'labelAlert');
+    at.label = PICK.labelCheck(h, g, print, label);
+    v = PICK.assess(at, ref, { now, off: want });
+  }
+  if (v.wrong) return null;
+  const deal = v.level === 'alert' || v.unread;
+  if (!deal && !atTarget && v.level !== 'check') return null;
+  const b = v.line > 0 ? PICK.punt({ key, market: v.line, pay: c.pay, minSd: h.a ? 0 : 0.4 }) : null;
+  return { id: l.id, card: h.i, n: h.n, g, key, print, pay: +c.pay.toFixed(2), line: Math.round(v.line), off: v.off, level: atTarget && v.level !== 'alert' ? 'good' : v.level, guess: v.guess || undefined,
+    why: v.why, label: at.label || undefined, pct: at.sellerPct, score: at.sellerScore, seller: (d && d.seller) || '', target: atTarget ? c.target : undefined,
+    win: b ? +b.win.toFixed(2) : undefined, need: b ? +b.breakEven.toFixed(2) : undefined, ts: now, tell: deal || atTarget || undefined };
+}
+
+function _alertText(f) {
+  const print = f.print === '1sted' ? '1st Ed ' : f.print === 'shadowless' ? 'Shadowless ' : '', pc = v => Math.round(v * 100) + '%';
+  return {
+    title: `${f.n} ${print}PSA ${f.g}, ${_pounds(f.pay)}`,
+    body: [
+      f.off > 0 && !f.guess ? `${pc(f.off)} under the ${_pounds(f.line)} it sells for${f.target ? `, and at your ${_pounds(f.target)}` : ''}.` : `At or under your ${_pounds(f.target || 0)}.`,
+      f.win && !f.guess ? `Wins ${pc(f.win)}, needs ${pc(f.need)}.` : '',
+      f.label ? 'Label checked.' : 'Label not read: check the photo first.',
+    ].filter(Boolean).join(' '),
+  };
+}
+
+// ---- Apple push ----
+let _apnsJwt = null, _apnsJwtAt = 0;
+async function _apnsToken(env, now = Date.now()) {
+  if (_apnsJwt && now - _apnsJwtAt < 50 * 60000) return _apnsJwt;
+  const der = Uint8Array.from(atob(env.APNS_KEY.replace(/-----[^-]+-----|\\n|\s/g, '')), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const part = o => btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const head = `${part({ alg: 'ES256', kid: env.APNS_KEY_ID.trim() })}.${part({ iss: env.APNS_TEAM_ID.trim(), iat: Math.floor(now / 1000) })}`;
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(head)));
+  _apnsJwt = `${head}.${btoa(String.fromCharCode(...sig)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
+  _apnsJwtAt = now;
+  return _apnsJwt;
+}
+async function _pushOne(env, device, text, f) {
+  const send = async where => {
+    const r = await fetch(`https://${where === 'sandbox' ? 'api.sandbox.push.apple.com' : 'api.push.apple.com'}/3/device/${device.token}`, {
+      method: 'POST',
+      headers: { authorization: `bearer ${await _apnsToken(env)}`, 'apns-topic': env.APNS_TOPIC || 'com.simontariq.pokepredictor', 'apns-push-type': 'alert', 'apns-priority': '10',
+        'apns-expiration': String(Math.floor(Date.now() / 1000) + 6 * 3600), ...(f ? { 'apns-collapse-id': 'ebay-' + f.id } : {}) },
+      body: JSON.stringify({ aps: { alert: text, sound: 'default', 'thread-id': 'pickups' }, ...(f ? { open: { card: f.card, key: f.key, print: f.print, pay: f.pay, line: f.guess ? 0 : f.line, item: f.id } } : {}) }),
+    });
+    return r.ok ? { ok: true } : { ok: false, status: r.status, reason: ((await r.json().catch(() => null)) || {}).reason || `Apple ${r.status}` };
+  };
+  let res = await send(device.env);
+  // A build run from Xcode and one from TestFlight register with different servers.
+  if (!res.ok && res.reason === 'BadDeviceToken') {
+    const other = device.env === 'sandbox' ? 'production' : 'sandbox', again = await send(other);
+    if (again.ok) { device.env = other; return { ok: true, moved: true }; }
+    return { ...again, gone: true };
+  }
+  return { ...res, gone: res.status === 410 };
+}
+async function _pushAll(env, cfgKey, cfg, text, f) {
+  let sent = 0, reason = '', changed = false;
+  for (const dev of [...cfg.devices]) {
+    let r; try { r = await _pushOne(env, dev, text, f); } catch (e) { r = { ok: false, reason: e.message }; }
+    if (r.ok) { sent++; changed = changed || !!r.moved; }
+    else { reason = r.reason; if (r.gone) { cfg.devices = cfg.devices.filter(x => x !== dev); changed = true; } }
+  }
+  if (changed) await _kvPut(env, cfgKey, cfg);
+  return { sent, reason };
+}
+
 export default {
   async fetch(request, env, ctx) {
     try { return await handle(request, env, ctx); }
@@ -3875,6 +4240,7 @@ export default {
     }
   },
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(handleCronRefresh(env));
+    // wrangler.toml: 06:00 daily is the price refresh, every quarter hour the pickups.
+    ctx.waitUntil(event.cron === '0 6 * * *' ? handleCronRefresh(env) : handleAlertScan(env));
   },
 };

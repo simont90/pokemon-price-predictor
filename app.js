@@ -790,6 +790,7 @@ async function init() {
   setupCollapsibleSections();
   setupIdeas();
   setupCardView();
+  setupAlerts();
   setupCardEditToggle();
   setupHeaderMenu();
   // Bring back any cards the user has manually added in past sessions, then
@@ -6608,7 +6609,7 @@ const WL_FALLING_PCT  = -8;    // same line the pullback list draws for "still f
 let _wlEditing = false;
 let _cvGrade = null;           // grade picked in the card page's ladder
 let _lastSignal = null;        // { id, signal, text } from updateSignal
-let _ideasTab = 'best';
+let _ideasTab = 'pickups';
 let _recoWaiters = [];
 
 const gradeLabel = k => k === 'raw' ? 'Raw' : k === 'gamble' ? 'Raw, then grade' : k === 'ace' ? 'ACE slab'
@@ -6785,7 +6786,9 @@ function toggleWatch(id) {
 function toggleCardInWishlist(id) { return toggleWatch(id); }
 function toggleCardInWatchlist(id) { return toggleWatch(id); }
 
+let _alSoon = 0;
 function _watchChanged() {
+  if (_alCfg().on) { clearTimeout(_alSoon); _alSoon = setTimeout(() => alertsSend().catch(() => {}), 15000); }
   updateWatchButton();
   updateAlertsBadge();
   if (_pageShown('pageHome')) renderWatchlistPage();
@@ -7040,10 +7043,13 @@ async function refreshWatchlistPrices() {
   }
 }
 
-function openCard(id, grade) {
+function openCard(id, grade, { pay, print, item, line } = {}) {
   if (!getCardById(id) && !_synthCardFromCollections(id)) return;
   go('predict'); selectCard(id);
+  if (print && print !== 'unlimited') { try { applyPrintVariant(print, selectedCard); } catch {} }
   if (grade) _pickLadderGrade(grade);   // a PSA 9 list opens the card on PSA 9
+  // A pickup opens on the punt, at the price being asked.
+  if (pay > 0) { _puntPay = { at: `${id}|${grade}|${print || 'unlimited'}`, gbp: pay, item, line }; renderCardDecision(getCardById(id)); _predictTabActivate('strategy'); $('oddsBlock')?.scrollIntoView({ block: 'center' }); }
 }
 
 // Rows across the app share one handler: open the card, or act on the control
@@ -7062,7 +7068,7 @@ function _rowClick(e) {
   }
   if (e.target.closest('a, input, select, label')) return;
   const row = e.target.closest('.wl-row[data-id]');
-  if (row && !row.classList.contains('wl-row-edit')) openCard(row.dataset.id, row.dataset.grade);
+  if (row && !row.classList.contains('wl-row-edit')) openCard(row.dataset.id, row.dataset.grade, { pay: +row.dataset.pay || 0, print: row.dataset.print, item: row.dataset.item, line: +row.dataset.line || 0 });
 }
 
 function setupWishlist() {
@@ -7200,7 +7206,10 @@ function renderIdeasPage() {
   });
   document.querySelectorAll('[data-ideas-panel]').forEach(p => { p.hidden = p.dataset.ideasPanel !== _ideasTab; });
   const scanning = '<div class="home-empty">Scanning the catalogue…</div>';
-  if (_ideasTab === 'best') {
+  if (_ideasTab === 'pickups') {
+    renderPickups();
+    pickupsAuto();
+  } else if (_ideasTab === 'best') {
     try { renderHomePullbacks(); } catch {}
     const el = $('ideasBest'), pb = document.querySelectorAll('#homePullbacks .wl-row').length;
     if (el && !_recoCached && !el.querySelector('.wl-row')) el.innerHTML = scanning;
@@ -7230,6 +7239,397 @@ function renderIdeasPage() {
         : '<div class="home-empty">Nothing reads as overpriced right now.</div>';
     }, 30);
   }
+}
+
+// =============================================================
+// Ideas → Pickups: PSA slabs on eBay for less than they sell for
+// =============================================================
+//
+// The rules are in pickups.js, shared with the worker, which runs the same
+// check every quarter of an hour and sends the alert. This page is the same
+// thing on demand: your watchlist by itself, vintage holos two dozen at a time.
+const PICKUPS_KEY     = 'pickups-v1';            // device-local: what was found and when each card was checked
+const PICKUPS_LOG_KEY = 'pkm-pickups-log-v1';    // synced: every one called, for the track record
+const PK_AUTO_MS = 30 * 60000, PK_KEEP_MS = 2 * 86400000, PK_BATCH = 24, PK_LOG_MAX = 300;
+let _pk = null, _pkBusy = null;
+function _pkStore() {
+  if (!_pk) { try { _pk = JSON.parse(localStorage.getItem(PICKUPS_KEY) || 'null'); } catch {} _pk = _pk || { at: {}, items: [] }; }
+  return _pk;
+}
+function _pkSave() {
+  const s = _pkStore(), old = Date.now() - PK_KEEP_MS;
+  s.items = s.items.filter(x => x.ts > old).slice(0, 120);
+  try { localStorage.setItem(PICKUPS_KEY, JSON.stringify(s)); } catch {}
+}
+
+// The few facts the matcher needs about a card.
+function pickupCard(card) {
+  const sc = _cardBasis(card).sc, set = sc && setsData ? setsData[sc] : null, y = set && parseFloat(set.releaseDate);
+  return { n: extractBaseName(card), s: card.s || '', cn: String(card.cn || ''), ct: (set && set.printedTotal) || 0, y: y || 0, lang: card.lang || 'EN' };
+}
+const extractBaseName = card => String(card.n || '').replace(/ \((?:JP|1st Ed[^)]*)\)$/i, '').trim();
+
+// What this grade of this print goes for, without postage. Collectr first,
+// because it says how often the price moves; then whatever else priced it.
+function pickupRate(card, key, print) {
+  const fx = usdToGbp(1), d = getCollectrData(card.i), own = Pickups.rateFrom(d, print, key, fx);
+  const base = print === 'unlimited' ? 0 : (pickupRate(card, key, 'unlimited') || {}).sold || 0;
+  if (own) return { ...own, unlimited: base };
+  const p = gradePriceGBP(card, key, print);
+  if (!(p.gbp > 0) || p.est) return null;
+  const src = _gradeSourceFor(card, print), f = pcFactsFor(card.i, print);
+  return { sold: _lessPostage(key, p.gbp), soldTs: src._ts || 0, moves: f && f.sales && f.sales[key] != null ? f.sales[key] : null, unlimited: base };
+}
+
+// Vintage holos worth hunting, best known characters first.
+let _pkPoolMemo = null;
+function pickupPool() {
+  if (_pkPoolMemo || !cardData) return _pkPoolMemo || [];
+  const vint = new Set(_vintageSets().map(x => x.code)), out = [];
+  for (const c of cardData.cards) {
+    if (!vint.has(c.sc) || (c.lang && c.lang !== 'EN') || !(c.p >= 15) || !c.cn || !setsData[c.sc]?.printedTotal) continue;
+    if (!['HOLO', 'HR', 'SCR', 'SR'].includes(cardRarityCode(c)) && !_isEraChaseRarity(c, cardRarityCode(c))) continue;
+    out.push([c, getCharacterMultiplier(c.n, c) * Math.sqrt(c.p)]);
+  }
+  return (_pkPoolMemo = out.sort((a, b) => b[1] - a[1]).slice(0, 240).map(x => x[0]));
+}
+// The two dozen that have waited longest, so tapping again moves on.
+function _pkNextBatch() {
+  const at = _pkStore().at, watched = new Set(wishlist.map(w => w.id));
+  return pickupPool().filter(c => !watched.has(c.i)).map((c, i) => [c.i, at[c.i] || 0, i])
+    .sort((a, b) => a[1] - b[1] || a[2] - b[2]).slice(0, PK_BATCH).map(x => x[0]);
+}
+
+function pickupsAuto() {
+  if (_pkBusy || navigator.onLine === false) return;
+  const at = _pkStore().at, due = wishlist.map(w => w.id).filter(id => Date.now() - (at[id] || 0) > PK_AUTO_MS).slice(0, PK_BATCH);
+  if (due.length) pickupsCheck(due);
+}
+
+const _pkGbp = d => d.currency === 'GBP' ? d.price : d.currency === 'USD' ? usdToGbp(d.price) : 0;
+const _ebayItemId = url => (String(url || '').match(/\/itm\/(?:[^/]*\/)?(\d{9,14})/) || [])[1] || '';
+
+// One card: every PSA slab of it on eBay UK that is really that card.
+async function _pkSearch(card) {
+  const c = pickupCard(card), base = getMktWorkerUrl();
+  const q = [c.n.replace(/[^\p{L}\p{N} \-]/gu, ' ').replace(/\s+/g, ' ').trim(), c.cn, c.ct || '', 'PSA'].filter(Boolean).join(' ');
+  const res = await fetch(`${base}/search?q=${encodeURIComponent(q)}&max=9000&grade=slab&source=uk_only&fx=${usdToGbp(1).toFixed(4)}`, { signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error('search ' + res.status);
+  const groups = new Map(), seen = new Set();
+  for (const d of (await res.json()).deals || []) {
+    const id = _ebayItemId(d.url);
+    if (!id || seen.has(id) || (d.condition && d.condition !== 'Graded')) continue;
+    seen.add(id);
+    const hit = Pickups.identify(c, d.title), price = _pkGbp(d);
+    if (!hit.ok || !(price > 0)) continue;
+    const k = `psa${hit.g}|${hit.print}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push({ id, title: d.title, price, img: d.image || '', seller: d.seller || '' });
+  }
+  const out = [];
+  for (const [k, list] of groups) {
+    const [key, print] = k.split('|');
+    list.sort((a, b) => a.price - b.price);
+    const ref = pickupRate(card, key, print) || {};
+    list.slice(0, 2).forEach((l, i) => out.push({ ...l, card: card.i, g: +key.slice(3), key, print, nextAsk: list[i + 1] ? list[i + 1].price : 0, n: list.length, ref, pay: l.price + 5 }));
+  }
+  return out;
+}
+
+const _pkJudge = x => Object.assign(x, Pickups.assess({ pay: x.pay, print: x.print, sellerPct: x.pct, sellerScore: x.score, nextAsk: x.nextAsk, label: x.label }, x.ref));
+
+// The listing itself: postage, who is selling, and what the label says.
+async function _pkLookCloser(x) {
+  const base = getMktWorkerUrl(), url = `https://www.ebay.co.uk/itm/${x.id}`;
+  try {
+    const d = await (await fetch(`${base}/ebay-item?url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(15000) })).json();
+    if (d && d.found !== false && d.price > 0) {
+      const ship = d.shipping != null ? +d.shipping : null;
+      x.pay = Pickups.landed({ price: d.currency === 'GBP' ? +d.price : x.price, shipping: ship, country: 'GB' });
+      x.pct = d.seller_feedback_pct != null ? +d.seller_feedback_pct : null;
+      x.score = d.seller_feedback_score != null ? +d.seller_feedback_score : null;
+      if (d.image) x.img = d.image;
+    }
+  } catch {}
+  _pkJudge(x);
+  if (x.off >= 0.15 && x.level !== 'none') {
+    const auth = _workerAuth();
+    if (auth) try {
+      const r = await fetch(`${base}/slab-check?url=${encodeURIComponent(url)}`, { headers: { Authorization: auth }, signal: AbortSignal.timeout(45000) });
+      const d = r.ok ? await r.json() : null;
+      if (d && d.label) { x.label = Pickups.labelCheck(pickupCard(getCardById(x.card)), x.g, x.print, d.label); _pkJudge(x); }
+    } catch {}
+  }
+  return x;
+}
+function _workerAuth() {
+  const t = typeof authIsActive === 'function' && authIsActive() ? authGetToken() : syncGetPairCode();
+  return t ? `Bearer ${t}` : '';
+}
+
+async function pickupsCheck(ids) {
+  if (_pkBusy || !ids.length) return;
+  const s = _pkStore(), cards = ids.map(getCardById).filter(Boolean), found = [];
+  _pkBusy = { done: 0, total: cards.length, failed: 0 };
+  renderPickups();
+  const queue = [...cards];
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (queue.length) {
+      const c = queue.shift();
+      try { found.push(...await _pkSearch(c)); s.at[c.i] = Date.now(); } catch { _pkBusy.failed++; }
+      _pkBusy.done++;
+      const n = $('pkProgress'); if (n) n.textContent = `Checking ${_pkBusy.done} of ${_pkBusy.total}…`;
+    }
+  }));
+  // Collectr is paid for by the call, so only the handful that look cheap
+  // against an old or missing price get a fresh one.
+  for (const x of found) _pkJudge(x);
+  const rough = found.filter(x => x.level === 'check' && (x.guess || x.days > Pickups.RULES.soldDays || x.days == null)).sort((a, b) => b.off - a.off);
+  for (const id of [...new Set(rough.map(x => x.card))].slice(0, 3)) {
+    const card = getCardById(id);
+    try { await fetchCollectrData(card); } catch {}
+    for (const x of found) if (x.card === id) { x.ref = pickupRate(card, x.key, x.print) || {}; _pkJudge(x); }
+  }
+  const close = found.filter(x => x.level === 'check' || x.level === 'good').sort((a, b) => b.off - a.off).slice(0, 8);
+  await Promise.all(close.map(_pkLookCloser));
+  const now = Date.now(), checked = new Set(cards.map(c => c.i));
+  s.items = s.items.filter(x => !checked.has(x.card)).concat(found.filter(x => x.level !== 'none' && x.level !== 'over' || x.wrong).map(x => ({ ...x, ts: now })));
+  _pkBusy = null;
+  _pkLogTips(s.items);
+  _pkSave();
+  if (_pageShown('pageIdeas') && _ideasTab === 'pickups') renderPickups();
+}
+
+// Every good price that passed its checks is written down as it is called, so
+// the record cannot be picked afterwards.
+function _pkLog() { try { return JSON.parse(localStorage.getItem(PICKUPS_LOG_KEY) || '[]') || []; } catch { return []; } }
+function _pkLogTips(items) {
+  const log = _pkLog(), have = new Set(log.map(t => t.id));
+  const add = items.filter(x => (x.level === 'alert' || (x.level === 'good' && !x.guess && x.pct != null)) && !have.has(x.id)).map(x => {
+    const card = getCardById(x.card), b = card && _puntFor(card, x.key, x.print, x.line, x.pay).p;
+    return { id: x.id, c: x.card, g: x.key, pr: x.print, pay: Math.round(x.pay), line: Math.round(x.line), p: b ? +b.win.toFixed(2) : 0, ts: x.ts };
+  });
+  if (add.length) { try { localStorage.setItem(PICKUPS_LOG_KEY, JSON.stringify([...add, ...log].slice(0, PK_LOG_MAX))); } catch {} }
+}
+
+const _PK_LEVEL = { alert: ['is-buy', 'Too good'], check: ['is-near', 'Check it'], good: ['is-buy', 'Good price'], fair: ['is-watch', 'Going rate'] };
+function _pkRow(x) {
+  const card = getCardById(x.card);
+  if (!card) return '';
+  const [cls, word] = _PK_LEVEL[x.level] || _PK_LEVEL.fair;
+  const b = x.guess ? null : _puntFor(card, x.key, x.print, x.line, x.pay).p;
+  const why = x.level === 'check' && x.why.length ? x.why[x.why.length - 1] : x.why[0] || (x.label && x.label.ok ? 'Label checked' : x.seller ? `Seller ${x.seller}` : '');
+  return `<div class="wl-row ${cls}" data-id="${esc(card.i)}" data-grade="${esc(x.key)}" data-pay="${x.pay.toFixed(2)}" data-print="${esc(x.print)}" data-item="${esc(x.id)}" data-line="${x.guess ? 0 : Math.round(x.line)}" role="link" tabindex="0">
+    ${_thumb(card)}
+    <div class="wl-main"><div class="wl-name">${esc(card.n)}${_langTag(card)}</div>
+      <div class="wl-sub"><span class="wl-grade">${_printTag(x.print)}${gradeLabel(x.key)}</span><span class="wl-why">${esc(word + (why ? '. ' + why : ''))}</span></div></div>
+    <div class="wl-col if-open wl-odds"><b>${b ? _oddsShort(b.win) : '—'}</b><span>win</span></div>
+    <div class="wl-col wl-now"><b>${fmtShort(x.pay)}</b><span>${x.guess ? 'no sale price' : `${Math.abs(Math.round(x.off * 100))}% ${x.off >= 0 ? 'under' : 'over'}`}</span></div>
+    <a class="wl-ext" href="https://www.ebay.co.uk/itm/${esc(x.id)}" target="_blank" rel="noopener noreferrer">eBay</a>
+  </div>`;
+}
+
+function _pkRecordText() {
+  const log = _pkLog();
+  if (!log.length) return 'Every pickup called here is written down and checked against the price a month later.';
+  const r = Pickups.record(log.map(t => ({ ...t, id: t.c })), t => { const c = getCardById(t.c), q = c && pickupRate(c, t.g, t.pr); return q ? q.sold : 0; });
+  if (!r.settled) return `${r.tips} called so far, none a month old yet.`;
+  return `${r.tips} called, ${r.settled} old enough to judge: ${Math.round(r.wins / r.settled * 100)}% are worth more than was asked, ${_signPct(r.ret * 100)} on average before fees.`;
+}
+
+function renderPickups() {
+  const el = $('pkList');
+  if (!el) return;
+  const s = _pkStore(), order = { alert: 0, check: 1, good: 2, fair: 3 };
+  const live = s.items.filter(x => order[x.level] != null).sort((a, b) => order[a.level] - order[b.level] || b.off - a.off);
+  const cheap = live.filter(x => x.level !== 'fair'), fair = live.filter(x => x.level === 'fair');
+  const last = Math.max(0, ...Object.values(s.at)), wrong = s.items.filter(x => x.wrong).length;
+  const n = Object.values(s.at).filter(t => Date.now() - t < 86400000).length;
+  $('pkStatus').innerHTML = _pkBusy ? `<span id="pkProgress">Checking ${_pkBusy.done} of ${_pkBusy.total}…</span>`
+    : `<span>${last ? `${n} checked, last ${_timeAgo(Date.now() - last)}.${wrong ? ` ${wrong} thrown out: wrong label.` : ''}` : 'PSA slabs on eBay UK, against what they sell for.'}</span>`;
+  $('pkCheck').disabled = !!_pkBusy;
+  const rows = cheap.map(_pkRow), more = fair.map(_pkRow);
+  el.innerHTML = (rows.length ? _fitList(rows, 240, 4) : `<div class="home-empty">${_pkBusy ? 'Looking…' : last ? 'Nothing under its going rate. That is normal: most days there is not one.' : 'Tap Check eBay to look through vintage holos. Your watchlist is checked by itself.'}</div>`)
+    + (more.length && rows.length < 6 ? `<h2 class="wl-h">At the going rate</h2>${_fitList(more, 300 + rows.length * 55, 2)}` : '');
+  $('pkRecord').textContent = _pkRecordText();
+}
+
+// =============================================================
+// Phone alerts
+// =============================================================
+//
+// Two kinds. The worker checks eBay every quarter of an hour and pushes when a
+// slab passes every rule in pickups.js, or a watched card is listed at your
+// price. And when iOS wakes the app to refresh prices, a watched card that has
+// reached its target is announced by the app itself, with nothing to set up.
+//
+// The iPhone app is the other half: ios/PricePredictor/AlertsBridge.swift. The
+// contract is `messageHandlers.alerts` in, `__alertsEvent` and `__alertOpen` out.
+const ALERTS_KEY = 'alerts-v1';                  // device-local: { on, scope, off, sent, sig }
+const ALERTS_SAID_KEY = 'alerts-said-v1';        // device-local: { cardId: target last announced }
+const ALERTS_RESEND_MS = 6 * 3600000;
+let _alPhone = null;                             // { permission, token, env } from the app
+let _alServer = null, _alErr = '', _alMsg = '';
+function _alCfg() { try { return { on: false, scope: 'vintage', off: 0.2, ...JSON.parse(localStorage.getItem(ALERTS_KEY) || '{}') }; } catch { return { on: false, scope: 'vintage', off: 0.2 }; } }
+function _alSet(patch) { const c = { ..._alCfg(), ...patch }; try { localStorage.setItem(ALERTS_KEY, JSON.stringify(c)); } catch {} return c; }
+const _alBridge = () => window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.alerts;
+const _inShell = () => !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.appleSignIn);
+function _alAsk(cmd, extra) { try { _alBridge().postMessage({ cmd, ...extra }); } catch {} }
+
+async function _alCall(method, body, path = '/alerts') {
+  const auth = _workerAuth();
+  if (!auth) { _alErr = 'account'; return null; }
+  try {
+    const r = await fetch(getMktWorkerUrl() + path, { method, signal: AbortSignal.timeout(45000),
+      headers: { Authorization: auth, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const d = await r.json().catch(() => null);
+    _alErr = r.ok ? '' : r.status === 404 ? 'worker' : r.status === 401 ? 'account' : 'down';
+    return r.ok ? d : null;
+  } catch { _alErr = 'down'; return null; }
+}
+
+// What the worker needs to recognise a card and know what it is worth without
+// asking the phone: about 150 bytes a card.
+function _alHunt(card, w) {
+  const h = { i: card.i, ...pickupCard(card), a: _oddsFactors(card, 'psa8', 'unlimited').old ? 1 : 0, p: {} };
+  const prints = ['unlimited', ...(getCollectrData(card.i) ? ['1sted', 'shadowless'] : [])];
+  for (const pr of prints) for (let g = 4; g <= 10; g++) {
+    const key = 'psa' + g, q = pickupRate(card, key, pr);
+    if (q) { h.p[`${key}|${pr}`] = [Math.round(q.sold), Math.round((q.soldTs || 0) / 1000), q.moves == null ? -1 : Math.round(q.moves)]; continue; }
+    if (pr !== 'unlimited') continue;
+    const e = gradePriceGBP(card, key, pr);                       // an estimate: enough to ask for a real price, never to alert on
+    if (e.gbp > 0) h.p[`${key}|${pr}`] = [Math.round(_lessPostage(key, e.gbp)), 0, -1];
+  }
+  if (w && w.targetGBP > 0 && /^psa/.test(w.grade || '')) h.t = [w.grade, w.print || 'unlimited', w.targetGBP];
+  if (w) h.w = 1;
+  return h;
+}
+async function _alHunts(scope) {
+  const watched = wishlist.map(w => [getCardById(w.id), w]).filter(x => x[0]), have = new Set(watched.map(x => x[0].i)), out = [];
+  const all = [...watched, ...(scope === 'watch' ? [] : pickupPool().filter(c => !have.has(c.i)).slice(0, 200).map(c => [c, null]))];
+  for (let i = 0; i < all.length; i++) {
+    try { out.push(_alHunt(all[i][0], all[i][1])); } catch {}
+    if (i % 8 === 7) await new Promise(r => setTimeout(r, 0));    // stay out of the way of scrolling
+  }
+  return out;
+}
+let _alSending = false;
+async function alertsSend({ force = false } = {}) {
+  const c = _alCfg();
+  if (!c.on || _alSending || !cardData) return;
+  const sig = JSON.stringify([c.scope, c.off, _alPhone && _alPhone.token, wishlist.map(w => [w.id, w.grade, w.print, w.targetGBP])]);
+  if (!force && sig === c.sig && Date.now() - (c.sent || 0) < ALERTS_RESEND_MS) return;
+  _alSending = true;
+  try {
+    const d = await _alCall('PUT', { on: true, scope: c.scope, off: c.off, fx: usdToGbp(1), hunts: await _alHunts(c.scope),
+      device: _alPhone && _alPhone.token ? { token: _alPhone.token, env: _alPhone.env } : undefined });
+    if (d) { _alServer = d; _alSet({ sent: Date.now(), sig }); }
+  } finally { _alSending = false; }
+  renderAlertSettings();
+}
+async function alertsRefresh() {
+  const d = await _alCall('GET');
+  if (d) { _alServer = d; _alTakeFinds(d.finds || []); }
+  renderAlertSettings();
+}
+// What the worker found while the app was closed joins the same list.
+function _alTakeFinds(finds) {
+  const s = _pkStore(), have = new Set(s.items.map(x => x.id)), now = Date.now();
+  const add = finds.filter(f => f && f.id && !have.has(f.id) && now - f.ts < PK_KEEP_MS && getCardById(f.card));
+  if (!add.length) return;
+  s.items = [...add.map(f => ({ ...f, why: f.why || [], img: '' })), ...s.items];
+  _pkLogTips(add); _pkSave();
+  if (_pageShown('pageIdeas') && _ideasTab === 'pickups') renderPickups();
+}
+
+function openAlertSettings() { go('tools'); document.querySelector('[data-toolstab="alerts"]')?.click(); }
+function renderAlertSettings() {
+  const host = $('toolsAlertsPanel');
+  if (!host || host.style.display === 'none') return;
+  const c = _alCfg(), ph = _alPhone, sv = _alServer, app = !!_alBridge();
+  const denied = app && ph && ph.permission === 'denied', ready = app && ph && ph.permission === 'granted' && ph.token;
+  const btn = (act, label, main) => `<button class="pg-btn${main ? ' pg-btn-main' : ''}" type="button" data-al="${act}">${label}</button>`;
+  const say = !app ? (_inShell() ? 'This version of the iPhone app is older than alerts. Update it in TestFlight, then open this page again.' : 'Alerts arrive through the iPhone app. Open this page there to switch them on.')
+    : denied ? 'Notifications are switched off for this app on your iPhone.'
+    : !c.on ? 'Get told when a PSA slab is listed well under what it sells for, or a watched card reaches your price.'
+    : _alErr === 'account' ? 'Sign in under Account so the checks run while the app is closed.'
+    : _alErr === 'worker' ? 'The worker needs updating before it can check eBay by itself. Until then you hear about target prices only.'
+    : sv && sv.push === false ? 'The Apple push key is not set up yet. Until then you hear about target prices only.'
+    : _alErr === 'down' ? 'Could not reach the worker just now.'
+    : !ready ? 'Waiting for the iPhone to finish registering.' : 'On. eBay UK is checked every 15 minutes; nothing is sent between 23:00 and 07:00.';
+  const main = !app ? '' : denied ? btn('settings', 'Open iPhone Settings', true) : !c.on ? btn('on', 'Turn on', true) : btn('off', 'Turn off');
+  const opt = (v, l, cur) => `<option value="${v}"${String(v) === String(cur) ? ' selected' : ''}>${l}</option>`;
+  const run = sv && sv.last;
+  host.innerHTML = `<div class="al-say"><p>${esc(say)}</p>${main}</div>
+    <div class="tools-display-row"><label class="tools-display-name" for="alScope">Look for</label><select id="alScope" class="currency-select">${opt('watch', 'Watchlist only', c.scope)}${opt('vintage', 'Watchlist and vintage holos', c.scope)}</select></div>
+    <div class="tools-display-row"><label class="tools-display-name" for="alOff">Alert me at</label><select id="alOff" class="currency-select">${[0.15, 0.2, 0.25, 0.3].map(v => opt(v, `${v * 100}% under`, c.off)).join('')}</select></div>
+    ${run ? `<div class="tools-display-row"><span class="tools-display-name">Last check</span><span class="al-run">${esc(_timeAgo(Date.now() - run.ts))}: ${run.new} new listings, ${run.matched} were your cards</span></div>` : ''}
+    ${c.on && ready && sv && sv.push ? `<div class="tools-display-row"><span class="tools-display-name">Test it</span>${btn('test', 'Send a test alert')}</div>` : ''}
+    ${_alMsg ? `<p class="rt-note" role="status">${esc(_alMsg)}</p>` : ''}
+    <p class="rt-note">An alert needs a recent going rate, a seller with 98% or better, and a PSA label in the photo that matches the title. The three cheapest-looking slabs found while building this were all a different card, so expect few alerts.</p>`;
+}
+
+// A watched card that has reached its price since you were last told. `quiet`
+// only notes what is already there, so switching alerts on is not a flood.
+function alertsLocal(quiet) {
+  if (!quiet && (!_alCfg().on || !_alBridge() || !_alPhone || _alPhone.permission !== 'granted')) return 0;
+  let said = {}; try { said = JSON.parse(localStorage.getItem(ALERTS_SAID_KEY) || '{}') || {}; } catch {}
+  const next = {}, fresh = [];
+  for (const r of readWatchlist()) {
+    if (r.state !== 'buy') continue;
+    next[r.card.i] = r.target || 1;
+    if (said[r.card.i] !== next[r.card.i]) fresh.push(r);
+  }
+  try { localStorage.setItem(ALERTS_SAID_KEY, JSON.stringify(next)); } catch {}
+  if (quiet) return 0;
+  for (const r of fresh.slice(0, 3)) {
+    _alAsk('notify', { id: 'target-' + r.card.i, title: `${r.card.n} ${gradeLabel(r.grade)}, ${fmtShort(r.price)}`,
+      body: `${r.why}. Your target is ${fmtShort(r.target)}.`, data: { card: r.card.i, key: r.grade, print: r.print, pay: r.price } });
+  }
+  return fresh.length;
+}
+
+function setupAlerts() {
+  // The app answers here, and again whenever the permission or token changes.
+  window.__alertsEvent = ev => {
+    if (!ev) return;
+    _alPhone = { permission: ev.permission || 'unknown', token: ev.token || '', env: ev.env || '' };
+    renderAlertSettings();
+    alertsSend().catch(() => {});
+  };
+  // A tapped alert. The page may still be loading its cards.
+  window.__alertOpen = d => {
+    if (!d || !d.card) return;
+    const until = Date.now() + 15000, tick = () => {
+      if (cardData && getCardById(d.card)) openCard(d.card, d.key, { pay: +d.pay || 0, print: d.print, item: d.item, line: +d.line || 0 });
+      else if (Date.now() < until) setTimeout(tick, 250);
+    };
+    tick();
+  };
+  if (window.__alertPending) { const d = window.__alertPending; window.__alertPending = null; window.__alertOpen(d); }
+  $('toolsAlertsPanel')?.addEventListener('click', async e => {
+    const act = e.target.closest('[data-al]')?.dataset.al;
+    if (!act) return;
+    _alMsg = '';
+    if (act === 'settings') _alAsk('settings');
+    if (act === 'on') { _alSet({ on: true }); _alAsk('enable'); alertsLocal(true); renderAlertSettings(); alertsSend({ force: true }); }
+    if (act === 'off') { _alSet({ on: false, sig: '' }); renderAlertSettings(); await _alCall('DELETE'); _alServer = null; renderAlertSettings(); }
+    if (act === 'test') {
+      _alMsg = 'Sending…'; renderAlertSettings();
+      const d = await _alCall('POST', null, '/alerts/test');
+      _alMsg = d && d.sent ? 'Sent. It should arrive in a few seconds.' : `It did not go: ${(d && d.reason) || 'the worker did not answer'}.`;
+      renderAlertSettings();
+    }
+  });
+  $('toolsAlertsPanel')?.addEventListener('change', e => {
+    if (e.target.id === 'alScope') _alSet({ scope: e.target.value });
+    else if (e.target.id === 'alOff') _alSet({ off: +e.target.value });
+    else return;
+    alertsSend({ force: true });
+  });
+  if (_alBridge()) _alAsk('status');
+  // Keep the worker's copy of the watchlist and prices fresh, once things settle.
+  if (_alCfg().on) setTimeout(() => { alertsSend().catch(() => {}); alertsRefresh().catch(() => {}); }, 9000);
 }
 
 function _renderIdeasGrading() {
@@ -7290,6 +7690,8 @@ function setupIdeas() {
     renderStandouts();
   });
   $('pageIdeas')?.addEventListener('click', e => {
+    if (e.target.closest('[data-pk-check]')) { pickupsCheck(_pkNextBatch()); return; }
+    if (e.target.closest('[data-pk-alerts]')) { openAlertSettings(); return; }
     if (!e.target.closest('[data-ideas-all]')) return;
     _ideasShowAll = true; renderIdeasPage();
   });
@@ -7363,38 +7765,93 @@ function renderCardDecision(card) {
   renderOddsBlock(card, sel, print, odds, target > 0 && (w.grade || 'raw') === key ? target : 0);
 }
 
-// Strategy tab: the same odds with everything they rest on.
+// Strategy tab: the card read as a bet. What a gambler weighs before putting
+// money down, worked out by punt() in pickups.js so the phone alerts agree.
+// The price is yours to change; everything else follows it.
+let _puntPay = null;           // { at: 'id|grade|print', gbp, item, line } once you type a price or open a listing
+const _puntPot = () => 12 * (_loadBudget().target || 0);
+const _pts = x => `${x < 0 ? '−' : '+'}${Math.abs(Math.round(x * 100))}`;
+const _whole = v => fmtShort(v).replace(/\.\d\d$/, '');
+const _chance = p => p < 0.05 ? 'under 5%' : p > 0.95 ? 'over 95%' : `${Math.round(p * 100)}%`;
+
+function _puntFor(card, key, print, market, pay) {
+  const f = _oddsFactors(card, key, print);
+  return { f, p: Pickups.punt({ key, market, pay, shift: f.shift, minSd: f.old ? 0 : ODDS_MODERN_SPREAD, pot: _puntPot() }) };
+}
+
+function _puntHtml(card, s, print, market, pay, target) {
+  const key = s.key, { f, p } = _puntFor(card, key, print, market, pay);
+  if (!p) return { head: '', tiles: '', more: '', cls: '' };
+  const call = Pickups.puntCall(p), pot = _puntPot(), hiYear = p.best.year;
+  const gain = v => `${v < 0 ? '−' : '+'}${_whole(Math.abs(v * pay))}`;
+  const why = call.key === 'solid' ? `At ${fmtShort(pay)} it makes money on average even with ${hiYear}, the best year, left out.`
+    : call.key === 'boom' ? `At ${fmtShort(pay)} it only pays if there is another year like ${hiYear}. Without that it averages ${_signPct(p.evNoBest * 100)}.`
+    : `At ${fmtShort(pay)} fees and bad years take more than the good years give back.`;
+  const tile = (l, v, sub, cls = '') => `<div class="cv-tile ${cls}"><span class="cv-l">${l}</span><span class="cv-v">${v}</span><span class="cv-s">${sub}</span></div>`;
+  const wins = p.years.map(y => y.win), lo = Math.min(...wins), hi = Math.max(...wins);
+  const facts = pcFactsFor(card.i, print), sales = facts && facts.sales ? facts.sales[key] : null;
+  const pop = key === 'raw' ? null : (popCountsFor(card, print) || {})[s.grade];
+  const m30 = cardMove30(card, print, key), dip = target && target < market * 0.995 ? dipOdds(card, key, market, _lessPostage(key, target)) : null;
+  const line = (l, v, cls = '') => v ? `<p class="punt-l ${cls}"><b>${l}</b> ${v}</p>` : '';
+  return {
+    cls: call.key === 'solid' ? 'is-buy' : '',
+    head: `<span class="cv-tag">${call.label}</span><span class="cv-reason">${esc(why)}</span>`,
+    tiles: tile('Win chance', _chance(p.win), `needs ${_chance(p.breakEven)}`)
+      + tile('Average result', _signPct(p.ev * 100), `${gain(p.ev)} a go`, p.ev > 0 ? 'is-good' : 'is-bad')
+      + tile('Top price', fmtShort(p.maxPay), `<span class="if-open">still pays </span>without ${hiYear}`)
+      + tile('One in ten loses', p.worst10 < 0 ? _whole(-p.worst10 * pay) + '+' : 'nothing', p.worst10 < 0 ? `${Math.round(-p.worst10 * 100)}% or more` : 'even then')
+      + tile('Most to stake', p.stake > 0 ? fmtShort(p.stake) : 'nothing', `of ${fmtShort(pot)}<span class="if-open"> a year</span><span class="if-shut">/yr</span>`)
+      + tile('Edge', `${_pts(p.edge)} pts`, `fair odds ${Pickups.chalk(p.win)}`, 'if-open')
+      + tile('A win pays', _signPct(p.avgWin * 100), `a loss costs ${Math.round(p.avgLoss * 100)}%`, 'if-open')
+      + tile('Against the line', p.line >= 0 ? `${Math.round(p.line * 100)}% under` : `${Math.round(-p.line * 100)}% over`, `sells at ${fmtShort(market)}`, 'if-open'),
+    more: line('By year', `It would have won ${_chance(lo)} of the time in ${p.years[wins.indexOf(lo)].year} and ${_chance(hi)} in ${p.years[wins.indexOf(hi)].year}. Nothing tested could tell which kind of year was coming.`)
+      + line('Time in hand', `Bought at the going rate, ${p.hold.map((h, i) => `${Math.round(h * 100)}% were ahead after ${i + 1}${i ? '' : ' year'}`).join(', ').replace(/, ([^,]*)$/, ' and $1')} years.`)
+      + line('House’s cut', `eBay keeps 12.8% when you sell, so sold tomorrow this ${p.houseCut >= 0 ? `loses ${Math.round(p.houseCut * 100)}%, which the wait has to win back` : `would still make ${Math.round(-p.houseCut * 100)}%`}.`, 'if-open')
+      + line('Easy to sell', sales == null ? '' : `${{ thick: 'Yes', medium: 'Sometimes', thin: 'No, so treat the price as a rough guide' }[_liquidityLabel(pop, sales)]}: ${sales < 1 ? 'one sale or fewer' : `about ${Math.round(sales)} ${Math.round(sales) === 1 ? 'sale' : 'sales'}`} in 90 days${pop ? `, ${(+pop).toLocaleString('en-GB')} graded ${gradeLabel(key)}` : ''}.`)
+      + line('Form', m30 == null ? '' : `${_signPct(m30)} in 30 days. Shown because you would want it, not counted: it did not predict the next year.`, 'if-open')
+      + line('Waiting', dip == null ? '' : `${oddsText(dip)} chance it falls to your ${fmtShort(target)} within six months.`)
+      + `<p class="rt-note">${[
+        f.young ? `Marked down because the set is ${f.age < 1 ? 'under a year' : 'about a year'} old: cards this new did far worse. ` : '',
+        f.spike ? `Marked down because it is up ${f.spike}% in three months: cards that jump like that did worse. ` : '',
+        'A win is selling a year later for more than you paid, after that cut; the chance on Overview is before it. Old cards rise and fall together, so five of them are closer to one bet: keep them all inside one stake. ',
+        f.old ? 'Measured on 41 cards of this age, 2020 to 2026.' : 'Measured on older cards. Modern slabs have not been tested, so treat this as a rough guide.',
+      ].join('')}</p>`,
+  };
+}
+
 function renderOddsBlock(card, s, print, o, target) {
   const host = $('oddsBlock');
   if (!host) return;
   if (!o) { host.innerHTML = ''; return; }
-  const fx = usdToGbp(1), pay = s.today * fx, key = s.key, name = gradeLabel(key);
-  const market = s.overridden ? pay : _lessPostage(key, pay);
-  const row = (label, p, bar) => `<tr${bar ? ' class="is-sel"' : ''}><td>${label}</td><td><span class="rt-bar" aria-hidden="true"><i style="width:${Math.max(2, p * 100)}%"></i></span><span class="odds-n">${oddsText(p)}</span></td></tr>`;
-  const atTarget = target && target < pay * 0.995 ? priceOdds(card, key, { market, pay: target, print }) : null;
-  const dip = atTarget ? dipOdds(card, key, market, _lessPostage(key, target)) : null;
-  const f = pcFactsFor(card.i, print), sales = f && f.sales ? f.sales[key] : null;
-  const pop = key === 'raw' ? null : (popCountsFor(card, print) || {})[s.grade];
-  const depth = sales == null ? '' : { thick: 'Sells often enough to trust the price', medium: 'Sells now and then', thin: 'Rarely sells, so treat the price as a rough guide' }[_liquidityLabel(pop, sales)]
-    + `: about ${sales < 1 ? 'one sale or fewer' : Math.round(sales) + (Math.round(sales) === 1 ? ' sale' : ' sales')} in 90 days${pop ? `, ${(+pop).toLocaleString('en-GB')} graded ${name}` : ''}. `;
-  const notes = [
-    depth,
-    o.young ? `Marked down because the set is ${o.age < 1 ? 'under a year' : 'about a year'} old: cards this new did far worse than older ones. ` : '',
-    o.spike ? `Marked down because it is up ${o.spike}% in three months: cards that jump like that did worse over the next year. ` : '',
-    o.age == null ? 'No release date for this set, so nothing is taken off for a new release. ' : '',
-    'The year mattered more than the card, and nothing tested could tell which kind of year was coming. ',
-    o.old ? 'Measured on 41 cards of this age, 2020 to 2026.'
-      : key === 'raw' ? 'Yearly swings measured on older cards, how far one card strays on 22,000 raw sales histories of every age.'
-      : 'Measured on older cards and on raw modern ones. Modern slabs have not been tested, so treat this as a rough guide.',
-  ].join('');
-  host.innerHTML = `<h3 class="cv-h2">Odds for a ${_gradeNoun(key)} at ${fmtShort(pay)}</h3>
-    <table class="ladder routes odds"><tbody>
-      ${row('Worth more in a year', o.p, true)}
-      ${row(`If it goes like ${o.loYear}`, o.lo)}
-      ${row(`If it goes like ${o.hiYear}`, o.hi)}
-      ${row('Still up after selling fees', o.net)}
-      ${atTarget ? row(`<span class="if-open">Worth more, bought at your ${fmtShort(target)}</span><span class="if-shut">Up, if bought at ${fmtShort(target)}</span>`, atTarget.p) + row(`Falls to ${fmtShort(target)} within 6 months`, dip) : ''}
-    </tbody></table><p class="rt-note">${notes}</p>`;
+  const today = s.today * usdToGbp(1), at = `${card.i}|${s.key}|${print}`;
+  const own = _puntPay && _puntPay.at === at ? _puntPay : null;
+  // A pickup keeps the going rate it was judged against, so the list, the alert
+  // and this agree.
+  const market = own && own.line > 0 ? own.line : s.overridden ? today : _lessPostage(s.key, today);
+  const pay = own ? own.gbp : today;
+  const h = _puntHtml(card, s, print, market, pay, target);
+  const quick = (gbp, label, cls = '') => `<button class="chip ${cls}" type="button" data-punt="${gbp.toFixed(2)}">${label}</button>`;
+  host._punt = { card, s, print, market, target, at };
+  host.innerHTML = `<h3 class="cv-h2">The punt: ${_printTag(print)}${gradeLabel(s.key)}</h3>
+    <div class="cv-verdict punt-head ${h.cls}">${h.head}</div>
+    <div class="cv-tiles punt-tiles"><label class="cv-tile cv-tile-in"><span class="cv-l">If you pay</span>
+      <span class="cv-v">£<input id="puntPay" type="number" min="1" step="1" inputmode="decimal" value="${+pay.toFixed(pay >= 100 ? 0 : 2)}" aria-label="Price you would pay, postage included"></span>
+      <span class="cv-s">all in</span></label><div class="punt-out">${h.tiles}</div></div>
+    <div class="chips punt-quick">${own && own.item ? `<a class="chip punt-buy" href="https://www.ebay.co.uk/itm/${esc(own.item)}" target="_blank" rel="noopener noreferrer">Open on eBay</a>` : ''}${quick(today, 'Going rate')}${quick(today * 0.9, '10% under', own && own.item ? 'if-open' : '')}${quick(today * 0.8, '20% under')}${target && target < today * 0.995 ? quick(target, `Your ${fmtShort(target)}`) : ''}</div>
+    <div class="punt-more">${h.more}</div>`;
+}
+
+// A new price redraws everything except the box being typed in.
+function _puntSet(gbp, fromBox) {
+  const host = $('oddsBlock'), c = host && host._punt;
+  if (!c || !(gbp > 0)) return;
+  _puntPay = { ...(_puntPay && _puntPay.at === c.at ? _puntPay : null), at: c.at, gbp };
+  const h = _puntHtml(c.card, c.s, c.print, c.market, gbp, c.target);
+  const head = host.querySelector('.punt-head');
+  head.innerHTML = h.head; head.classList.toggle('is-buy', h.cls === 'is-buy');
+  host.querySelector('.punt-out').innerHTML = h.tiles;
+  host.querySelector('.punt-more').innerHTML = h.more;
+  if (!fromBox) $('puntPay').value = +gbp.toFixed(gbp >= 100 ? 0 : 2);
 }
 
 const _MEDAL = { gold: 'Best buy', silver: 'Step up', bronze: 'Cheapest<span class="if-open"> way in</span>' };
@@ -7458,6 +7915,8 @@ function closeCardView() {
 }
 
 function setupCardView() {
+  $('oddsBlock')?.addEventListener('input', e => { if (e.target.id === 'puntPay') _puntSet(parseFloat(e.target.value), true); });
+  $('oddsBlock')?.addEventListener('click', e => { const b = e.target.closest('[data-punt]'); if (b) _puntSet(+b.dataset.punt); });
   const page = document.getElementById('pagePredict');
   page?.addEventListener('click', e => {
     if (e.target.closest('[data-odds-more]')) { _predictTabActivate('strategy'); $('oddsBlock')?.scrollIntoView({ block: 'center' }); return; }
@@ -7655,6 +8114,7 @@ async function pkmBackgroundRefresh(budgetMs = 20000) {
       ]);
     }
   } catch {}
+  try { out.told = alertsLocal(); } catch {}
   out.ms = Date.now() - t0;
   return out;
 }
@@ -11972,12 +12432,7 @@ function _collectrGradeUSD(card, g, variant) {
 // or 2022 were up a year on, 97% of those bought in 2025. Nothing tried could
 // tell a good year from a bad one in advance, so both ends are always shown
 // beside the average. Do not replace the average with "this year looks good".
-const ODDS_FIRST_YEAR = 2021;
-const ODDS_BY_YEAR = {
-  raw: [[-0.13, 0.22], [0.02, 0.18], [0.12, 0.19], [0.34, 0.17], [0.43, 0.20]],
-  mid: [[-0.39, 0.31], [-0.08, 0.16], [0.04, 0.13], [0.32, 0.19], [0.49, 0.28]],
-  ten: [[-0.30, 0.46], [-0.10, 0.34], [-0.01, 0.24], [0.27, 0.39], [0.97, 0.58]],
-};
+const ODDS_FIRST_YEAR = Pickups.FIRST_YEAR, ODDS_BY_YEAR = Pickups.BY_YEAR;   // pickups.js: the worker's alerts use them too
 // From 22,241 one-year holds of raw cards of every era, 2024 to 2026, each
 // against the typical card bought the same day.
 const ODDS_MODERN_SPREAD = 0.40;
@@ -11991,14 +12446,7 @@ const ODDS_DIP = {
   ten:   [1, 0.47, 0.37, 0.30, 0.24, 0.16],
   fresh: [1, 0.75, 0.68, 0.59, 0.53, 0.38],                                     // sets under six months old
 };
-const _oddsGroup = key => key === 'raw' ? 'raw' : key === 'psa10' ? 'ten' : 'mid';
-
-// Normal distribution, Abramowitz and Stegun 7.1.26.
-function _phi(z) {
-  const x = Math.abs(z) / Math.SQRT2, t = 1 / (1 + 0.3275911 * x);
-  const e = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
-  return z >= 0 ? (1 + e) / 2 : (1 - e) / 2;
-}
+const _oddsGroup = Pickups.groupOf, _phi = Pickups.phi;
 
 // Null when the set has no known date. getSetAgeMonths answers 12 there, which
 // would mark down every undated card as a new release.
@@ -12790,7 +13238,8 @@ function ebayDealVerdict(card, listing) {
       note: `No market price for ${gradeKey === 'raw' ? 'a raw copy' : gradeKey.toUpperCase().replace('PSA', 'PSA ')} of this card, so there is nothing to measure the listing against.` };
   }
   // What leaves your account: the ask, the postage, and eBay's buyer fee.
-  const feeGbp = (typeof ebayBuyerFee === 'function') ? ebayBuyerFee(askGbp) : 0;
+  // eBay UK's Buy It Now price already has that fee in it: £312.70 is a £300 card.
+  const feeGbp = listing.is_auction && typeof ebayBuyerFee === 'function' ? ebayBuyerFee(askGbp) : 0;
   const allInGbp = askGbp + (shipGbp || 0) + feeGbp;
   const deltaPct = mb.maxBuyGBP > 0 ? ((allInGbp - mb.maxBuyGBP) / mb.maxBuyGBP) * 100 : 0;
 
@@ -12875,7 +13324,7 @@ function _ebwVerdictHtml(v, listing) {
     <div class="ebw-maths">
       ${listing.is_auction ? 'Current bid' : 'Ask'} ${fmtGBPDirect(v.askGbp)}
       ${v.shipGbp > 0 ? ` + postage ${fmtGBPDirect(v.shipGbp)}` : ' + free postage'}
-      + buyer fee ${fmtGBPDirect(v.feeGbp)}
+      ${v.feeGbp > 0 ? ` + buyer fee ${fmtGBPDirect(v.feeGbp)}` : ''}
       = <strong>${fmtGBPDirect(v.allInGbp)}</strong> all-in
       · ceiling ${fmtGBPDirect(v.maxBuyGBP)}${
         v.print && v.print !== 'unlimited' ? ` (${v.print === '1sted' ? '1st Edition' : 'Shadowless'})` : ''}
@@ -20886,7 +21335,7 @@ function _renderMappingPanel() {
 function setupToolsTabs() {
   const bar = document.querySelector('.tools-inner-tab-bar');
   if (!bar) return;
-  const panels = { account: 'toolsAccountPanel', quicksync: 'toolsQsPanel', sync: 'toolsSyncPanel', display: 'toolsDisplayPanel', mapping: 'toolsMappingPanel' };
+  const panels = { account: 'toolsAccountPanel', quicksync: 'toolsQsPanel', alerts: 'toolsAlertsPanel', sync: 'toolsSyncPanel', display: 'toolsDisplayPanel', mapping: 'toolsMappingPanel' };
   bar.addEventListener('click', e => {
     const btn = e.target.closest('[data-toolstab]');
     if (!btn) return;
@@ -20898,6 +21347,7 @@ function setupToolsTabs() {
     });
     for (const k in panels) { const el = document.getElementById(panels[k]); if (el) el.style.display = k === tab ? '' : 'none'; }
     if (tab === 'mapping') _renderMappingPanel();
+    if (tab === 'alerts') { renderAlertSettings(); alertsRefresh(); }
   });
 }
 
@@ -21857,6 +22307,7 @@ const SYNC_KEYS = [
   'pkm-tcg-price-overrides-v1',   // TCGPlayer market price overrides (manual USD entry)
   'pkm-jp-psa10-overrides-v1',     // Manually entered JP PSA 10 prices for EN↔JP comparison
   'pkm-reco-dismissed-v1',         // Cards dismissed from Recommendations
+  'pkm-pickups-log-v1',            // Pickups called, for the track record
   'pkm-budget-max-gbp',           // Max per card budget slider
   'pkm-grading-service-v1',       // Grading service pref: PSA or ACE
   'pkm-ace-tier-v1',              // ACE grading tier pref

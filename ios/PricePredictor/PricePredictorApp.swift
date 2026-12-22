@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct PricePredictorApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate   // phone alerts
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {

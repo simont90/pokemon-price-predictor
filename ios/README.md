@@ -108,6 +108,36 @@ simulated on each side: no horizontal page overflow, nothing under the camera.
 Device Hub → iPhone Duo simulator → open, close, rotate, fold; drag the app
 to each side for Split View.
 
+### Phone alerts
+
+`AlertsBridge.swift` asks permission, passes Apple's device token to the page and
+opens the right card when an alert is tapped. What is worth an alert is decided
+by the site and the worker; see "Pickups and phone alerts" in `CLAUDE.md`.
+
+**Not yet compiled or run on a device.**
+
+One-time setup:
+
+1. **Create a push key.** developer.apple.com > Certificates, Identifiers &
+   Profiles > **Keys** > **+**. Name it, tick **Apple Push Notifications service
+   (APNs)**, choose Configure > **Sandbox & Production**, then Continue, Register
+   and **Download**. Apple only lets you download it once.
+2. **Give it to the worker**, from the repo on the Mac:
+
+   ```bash
+   bash tools/setup-alerts.sh
+   ```
+
+   It finds the key in Downloads, reads your team ID from the Xcode project,
+   deploys the worker and checks the result. The key is never printed.
+3. **Upload a new build** (below). Automatic signing adds the Push Notifications
+   capability. If it does not, use Signing & Capabilities > **+ Capability** >
+   Push Notifications.
+4. In the app: **More > Settings > Alerts > Turn on**, then **Send a test alert**.
+
+Without steps 1 and 2 the app still announces a watched card that reaches its
+target when iOS wakes it in the background.
+
 ### TestFlight (Apple Developer Program)
 
 The intended way onto the phone: no 7-day expiry, no cable, and with Xcode
