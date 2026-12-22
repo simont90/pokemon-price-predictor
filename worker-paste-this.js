@@ -1183,6 +1183,7 @@ async function handle(request, env, ctx) {
   if (url.pathname === '/collectr-find') return handleCollectrFind(request, env, url);
   if (url.pathname === '/alerts' || url.pathname === '/alerts/test') return handleAlerts(request, env, url);
   if (url.pathname === '/slab-check') return handleSlabCheck(request, env, url);
+  if (url.pathname === '/vintage-raw') return handleVintageRaw(request, env);
   if (url.pathname === '/ebay-item') return handleEbayItem(request, env, url);
   if (url.pathname === '/pop')   return handlePopQuery(request, env, url);
   if (url.pathname === '/pop-history') return handlePopHistory(request, env, url);
@@ -3805,6 +3806,39 @@ function _d1RowToPrice(r) {
 // POST /prices  body: { ids:[...], cards:{ id:{n,s,cn,lang} } }
 // GET  /prices?ids=id1,id2,...  (D1 read-only, no PC fallback)
 // Returns { id: priceData|null, ... }
+// GET /vintage-raw: near mint prices of every WOTC-era holo, for the graph on
+// Ideas and the rankings on the card page. TCGplayer's daily market price by way
+// of tcgcsv.com, which is free but sends no CORS header, so the page cannot ask
+// it directly. Read when somebody looks and the last reading is three days old,
+// with one kept a month for a year so the app can work out what has moved.
+//   { readings: [{ d: '2026-12-21', p: { '<product>|<print>': dollars } }] }   print: 0 unlimited, 1 first edition, 2 shadowless
+const VINTAGE_GROUPS = [604, 1663, 635, 630, 605, 1373, 1441, 1440, 1396, 1434, 1389, 1444, 1374];
+const VINTAGE_RAW_KEY = 'vintage-raw:v1', VINTAGE_RAW_DAYS = 3, VINTAGE_RAW_KEEP = 14;
+async function handleVintageRaw(request, env, now = Date.now()) {
+  const ch = { ...corsHeaders(request), 'Cache-Control': 'no-store' };
+  const kept = (env.SYNC_KV && await env.SYNC_KV.get(VINTAGE_RAW_KEY, 'json').catch(() => null)) || [];
+  const last = kept[kept.length - 1];
+  if (last && now - Date.parse(last.d) < VINTAGE_RAW_DAYS * 86400000) return _jsonResp(200, { readings: kept }, ch);
+  const p = {};
+  const got = await Promise.all(VINTAGE_GROUPS.map(async g => {
+    try {
+      const r = await fetch(`https://tcgcsv.com/tcgplayer/3/${g}/prices`, { headers: { 'User-Agent': 'price-predictor/1.0' }, signal: AbortSignal.timeout(12000) });
+      if (!r.ok) return false;
+      for (const x of (await r.json()).results || []) {
+        if (!(x.marketPrice >= 10) || !/Holofoil/.test(x.subTypeName) || /Reverse/.test(x.subTypeName)) continue;
+        p[`${x.productId}|${/1st/.test(x.subTypeName) ? 1 : g === 1663 ? 2 : 0}`] = x.marketPrice;
+      }
+      return true;
+    } catch { return false; }
+  }));
+  // Half a reading would make the missing sets look unpriced.
+  if (!got.every(Boolean)) return _jsonResp(kept.length ? 200 : 502, kept.length ? { readings: kept } : { error: 'tcgcsv.com did not answer for every set.' }, ch);
+  const d = new Date(now).toISOString().slice(0, 10), same = last && last.d.slice(0, 7) === d.slice(0, 7);
+  const readings = [...(same ? kept.slice(0, -1) : kept), { d, p }].slice(-VINTAGE_RAW_KEEP);
+  if (env.SYNC_KV) await env.SYNC_KV.put(VINTAGE_RAW_KEY, JSON.stringify(readings)).catch(() => {});
+  return _jsonResp(200, { readings }, ch);
+}
+
 async function handlePricesBatch(request, env, url) {
   const ch = corsHeaders(request);
   if (!env.PRICES_DB) return _jsonResp(503, { error: 'Price DB not configured.' }, ch);
@@ -4169,10 +4203,10 @@ async function _judge(env, c, cfg, want, now) {
   if (v.wrong) return null;
   const deal = v.level === 'alert' || v.unread;
   if (!deal && !atTarget && v.level !== 'check') return null;
-  const b = v.line > 0 ? PICK.punt({ key, market: v.line, pay: c.pay, minSd: h.a ? 0 : 0.4 }) : null;
+  const b = v.line > 0 && !v.guess ? PICK.confidence({ key, market: v.line, pay: c.pay, cheap: h.a ? ref.cheap : null, fame: h.f, minSd: h.a ? 0 : 0.4, thin: ref.moves != null && ref.moves <= PICK.RULES.thin, untested: !h.a }) : null;
   return { id: l.id, card: h.i, n: h.n, g, key, print, pay: +c.pay.toFixed(2), line: Math.round(v.line), off: v.off, level: atTarget && v.level !== 'alert' ? 'good' : v.level, guess: v.guess || undefined,
     why: v.why, label: at.label || undefined, pct: at.sellerPct, score: at.sellerScore, seller: (d && d.seller) || '', target: atTarget ? c.target : undefined,
-    win: b ? +b.win.toFixed(2) : undefined, need: b ? +b.breakEven.toFixed(2) : undefined, ts: now, tell: deal || atTarget || undefined };
+    conf: b ? b.score : undefined, ts: now, tell: deal || atTarget || undefined };
 }
 
 function _alertText(f) {
@@ -4181,7 +4215,7 @@ function _alertText(f) {
     title: `${f.n} ${print}PSA ${f.g}, ${_pounds(f.pay)}`,
     body: [
       f.off > 0 && !f.guess ? `${pc(f.off)} under the ${_pounds(f.line)} it sells for${f.target ? `, and at your ${_pounds(f.target)}` : ''}.` : `At or under your ${_pounds(f.target || 0)}.`,
-      f.win && !f.guess ? `Wins ${pc(f.win)}, needs ${pc(f.need)}.` : '',
+      f.conf ? `Confidence ${f.conf}.` : '',
       f.label ? 'Label checked.' : 'Label not read: check the photo first.',
     ].filter(Boolean).join(' '),
   };

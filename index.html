@@ -25,9 +25,9 @@
   <link rel="preload" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" as="style" onload="this.onload=null;this.rel='stylesheet'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"></noscript>
   <!-- Preload large data files so they start downloading during head parse -->
-  <link rel="preload" href="data/cards-db.js?v=20261222e" as="script">
-  <link rel="preload" href="data/sets-db.js?v=20261222e" as="script">
-  <link rel="stylesheet" href="style.css?v=20261222e">
+  <link rel="preload" href="data/cards-db.js?v=20261222f" as="script">
+  <link rel="preload" href="data/sets-db.js?v=20261222f" as="script">
+  <link rel="stylesheet" href="style.css?v=20261222f">
 </head>
 <body>
   <!-- PWA navigation bar — only visible when running as installed standalone app.
@@ -1200,12 +1200,14 @@
         </section>
 
 
+        <!-- The bet: score, reward, risk, how each is worked out. Filled by renderOddsBlock() -->
+        <section class="cv-bet" data-tab-group="strategy"><div class="odds-block" id="oddsBlock"></div></section>
+
         <!-- Hold Strategy · Raw vs Graded -->
         <section class="card hold-card" id="holdStrategySection" data-tab-group="strategy" style="display:none">
           <h2 id="holdHeadingTitle">Ways to buy it <span class="anchor-badge" id="holdAnchorBadge" style="display:none" title="No PSA 10 sale to work from, so it is estimated from the raw price">PSA 10 estimated</span></h2>
           <div class="hold-grid" id="holdGrid"></div>
           <div class="hold-outcomes" id="holdOutcomes"></div>
-          <div class="odds-block" id="oddsBlock"></div>
           <!-- ACE tier picker: always visible — both PSA and ACE strategies are always shown -->
           <button type="button" class="hold-ai-toggle" id="holdAiToggle" aria-expanded="false">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l1.09 3.26L16.5 6.5l-3.26 1.09L12 11l-1.09-3.26L7.5 6.5l3.26-1.09z"/><path d="M19 14l.73 2.18L22 17l-2.18.73L19 20l-.73-2.18L16 17l2.18-.73z"/></svg>
@@ -1955,9 +1957,10 @@
       </header>
       <div class="seg" id="ideasTabs" role="tablist" aria-label="Ideas">
         <button class="seg-btn is-on" data-ideas="pickups" type="button" role="tab" aria-selected="true">Pickups</button>
+        <button class="seg-btn" data-ideas="map" type="button" role="tab" aria-selected="false">Graph</button>
         <button class="seg-btn" data-ideas="best" type="button" role="tab" aria-selected="false">Best<span class="if-open"> buys</span></button>
         <button class="seg-btn" data-ideas="grade" type="button" role="tab" aria-selected="false"><span class="if-open">By grade</span><span class="if-shut">Grade</span></button>
-        <button class="seg-btn" data-ideas="under" type="button" role="tab" aria-selected="false">Underrated</button>
+        <button class="seg-btn" data-ideas="under" type="button" role="tab" aria-selected="false">Under<span class="if-open">rated</span></button>
         <button class="seg-btn" data-ideas="grading" type="button" role="tab" aria-selected="false">Slabs</button>
         <button class="seg-btn" data-ideas="avoid" type="button" role="tab" aria-selected="false">Avoid</button>
       </div>
@@ -1965,6 +1968,19 @@
         <div class="list-note pk-note"><span id="pkStatus"></span><button class="wl-link" type="button" data-pk-alerts>Alerts</button><button class="pg-btn pg-btn-main" id="pkCheck" type="button" data-pk-check>Check eBay</button></div>
         <div class="fit-list" id="pkList"></div>
         <p class="rt-note" id="pkRecord"></p>
+      </div>
+      <div class="ideas-panel" data-ideas-panel="map" hidden>
+        <div class="chips" id="mapGrades" role="group" aria-label="Grade">
+          <button class="chip is-on" data-map="raw" type="button">Raw</button>
+          <button class="chip" data-map="psa10" type="button">PSA 10</button>
+          <button class="chip" data-map="psa9" type="button">PSA 9</button>
+          <button class="chip" data-map="psa8" type="button">PSA 8</button>
+          <button class="chip" data-map="psa7" type="button">PSA 7</button>
+        </div>
+        <div class="vmap" id="vintageMap"></div>
+        <div id="mapPick" aria-live="polite"></div>
+        <div class="list-note" id="mapNote"></div>
+        <div class="fit-list" id="mapList"></div>
       </div>
       <div class="ideas-panel" data-ideas-panel="best" hidden>
         <div class="fit-list" id="ideasBest"></div>
@@ -2359,9 +2375,10 @@
     </div>
   </div>
 
-  <script src="data/cards-db.js?v=20261222e"></script>
-  <script src="data/sets-db.js?v=20261222e"></script>
-  <script src="data/pokedex-db.js?v=20261222e"></script>
+  <script src="data/cards-db.js?v=20261222f"></script>
+  <script src="data/sets-db.js?v=20261222f"></script>
+  <script src="data/vintage-peers.js?v=20261222f"></script>
+  <script src="data/pokedex-db.js?v=20261222f"></script>
   <!-- Snapshot modal — screenshot-ready card summary -->
   <div class="snapshot-modal" id="snapshotModal" style="display:none" role="dialog" aria-modal="true" aria-label="Card snapshot">
     <div class="snapshot-backdrop" id="snapshotBackdrop"></div>
@@ -2375,8 +2392,8 @@
     </div>
   </div>
 
-  <script src="pickups.js?v=20261222e"></script>
-  <script src="app.js?v=20261222e"></script>
+  <script src="pickups.js?v=20261222f"></script>
+  <script src="app.js?v=20261222f"></script>
   <script>
     if ('serviceWorker' in navigator) {
       // Defer SW registration until page is fully loaded to avoid competing

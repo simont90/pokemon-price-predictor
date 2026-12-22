@@ -3867,7 +3867,7 @@ function selectCard(id) {
   if (!cardData) return;
   const card = getCardById(id) || _synthCardFromCollections(id);
   if (!card) return;
-  if (!selectedCard || selectedCard.i !== card.i) { _cardTab = 'overview'; _cvGrade = null; _lastSignal = null; }
+  if (!selectedCard || selectedCard.i !== card.i) { _cardTab = 'overview'; _cvGrade = null; }
   selectedCard = card;
   _noteRecent(card.i);
   _activePrintVariant = 'unlimited';   // a print picked on the last card does not carry over
@@ -4351,7 +4351,6 @@ function updateSignal(card, pullCost, desirability) {
   // than let the two read as a contradiction, keep the Buy and say which kind
   // of buy it is. 'none' means the strategy ran and nothing cleared the bar;
   // null means it hasn't run yet, which is not the same thing.
-  _lastSignal = { id: card.i, signal, text: signalSentence(signal, reasons, owned) };
   let collectorCaveat = '';
   if (!owned && _holdWinnerKey === 'none' && (signal === 'BUY' || signal === 'STRONG BUY')) {
     collectorCaveat = ' Collection buy, not an investment — no grade clears the 5-year opportunity-cost bar, so buy it because you want it.';
@@ -4934,8 +4933,11 @@ function renderCardPageHead(card) {
   if (metaEl) metaEl.textContent = [rarity, num].filter(Boolean).join('  •  ');
   try { _renderPrintPicker(card); } catch {}
 
-  // Same source the Live Market Price headline uses.
-  const usd = (typeof getCurrentPrice === 'function') ? getCurrentPrice(card) : 0;
+  // Same source the Live Market Price headline uses. A chosen print shows its
+  // own raw price or a dash: Unlimited's under a 1st Edition label is wrong.
+  const _pr = _activePrintVariant || 'unlimited', _pv = _pr === '1sted' ? _getCached1edPrice(card.i) : _pr === 'shadowless' ? _getCachedShadowlessPrice(card.i) : null;
+  const usd = _pr === 'unlimited' ? getCurrentPrice(card)
+    : (+(getHoldOverridesForCard(overrideIdFor(card, _pr)) || {}).raw || 0) / usdToGbp(1) || (_pv && _pv.pcUngraded) || collectrRawUSD(card, _pr) || _studyGradeUSD(card, 'raw', _pr);
   const priceEl = document.getElementById('cdPhPrice');
   if (priceEl) priceEl.textContent = usd > 0 ? fmtGBP(usd) : '—';
 
@@ -6608,19 +6610,12 @@ const WL_NEAR         = 0.10;  // within 10% of the target counts as close
 const WL_FALLING_PCT  = -8;    // same line the pullback list draws for "still falling"
 let _wlEditing = false;
 let _cvGrade = null;           // grade picked in the card page's ladder
-let _lastSignal = null;        // { id, signal, text } from updateSignal
 let _ideasTab = 'pickups';
 let _recoWaiters = [];
 
 const gradeLabel = k => k === 'raw' ? 'Raw' : k === 'gamble' ? 'Raw, then grade' : k === 'ace' ? 'ACE slab'
   : /^psa\d+$/.test(k || '') ? 'PSA ' + k.slice(3) : (k || '');
 const _isPlainGrade = k => k === 'raw' || /^psa\d+$/.test(k || '');
-const VERDICT = {
-  'STRONG BUY': { label: 'Strong buy', cls: 'is-buy' },
-  'BUY':        { label: 'Buy',        cls: 'is-buy' },
-  'HOLD':       { label: 'Wait',       cls: 'is-wait' },
-  'SELL':       { label: 'Avoid',      cls: 'is-avoid' },
-};
 const _signPct = n => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(Math.round(n))}%`;
 const _pageShown = id => { const el = document.getElementById(id); return !!el && el.style.display !== 'none'; };
 const _ICON_EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -6633,7 +6628,7 @@ function gradePriceGBP(card, grade, print) {
   const fx = usdToGbp(1);
   if (print && print !== 'unlimited') {
     const hit = collectrPricesFor(getCollectrData(card.i), print);
-    const usd = (hit && hit.prices && hit.prices[grade]) || 0;
+    const usd = (hit && hit.prices && hit.prices[grade]) || _studyGradeUSD(card, grade === 'raw' ? 'raw' : +grade.slice(3), print);
     if (!(usd > 0)) return { gbp: 0, est: false };
     return { gbp: usd * fx + (grade === 'raw' ? 0 : estimateUkSlabShipping(usd * fx)), est: false };
   }
@@ -6896,14 +6891,14 @@ function _wlRowHtml(r) {
       <div class="wl-sub"><span class="wl-grade">${_printTag(r.print)}${gradeLabel(r.grade)}</span><span class="wl-why">${esc(r.why)}</span><span class="wl-set if-open">${esc(setLine)}</span></div>
     </div>
     <div class="wl-col if-open wl-move">${_moveHtml(r.move)}</div>
-    <div class="wl-col if-open wl-odds">${_oddsShort((gradeOddsNow(card, r.grade, r.print) || {}).p)}</div>
+    <div class="wl-col wl-score">${ringHtml(r.listing ? r.listing.v.conf : confFor(card, r.grade, r.print), 36)}</div>
     <div class="wl-col if-open wl-best">${r.best ? `<b>${gradeLabel(r.best.key)}</b><span>${fmtShort(r.best.gbp)}</span>` : '<span class="wl-none">—</span>'}</div>
     <div class="wl-col wl-now"><b>${r.price > 0 ? (r.est ? '~' : '') + fmtShort(r.price) : '—'}</b><span>${r.target ? 'target ' + fmtShort(r.target) : 'no target'}</span></div>
   </div>`;
 }
 
 const _WL_SECTIONS = [
-  { state: 'buy',   title: 'Buy now' },
+  { state: 'buy',   title: 'At your price' },
   { state: 'near',  title: 'Getting close' },
   { state: 'watch', title: 'Watching' },
 ];
@@ -6924,10 +6919,10 @@ function renderWatchlistPage() {
   }
   if (!rows.length) {
     body.innerHTML = `<div class="wl-empty">
-      <p>No cards yet. Search for one and tap Watch. It moves to Buy now when it reaches your price.</p>
+      <p>No cards yet. Search for one and tap Watch. It moves to the top when it reaches your price.</p>
       <button class="pg-btn pg-btn-main" type="button" data-wl-search>Find a card</button></div>`;
   } else {
-    const head = _wlEditing ? '' : `<div class="wl-cols if-open" aria-hidden="true"><span></span><span>30 days</span><span>Up in a year</span><span>Best buy</span><span>Now</span></div>`;
+    const head = _wlEditing ? '' : `<div class="wl-cols if-open" aria-hidden="true"><span></span><span>30 days</span><span>Score</span><span>Best grade</span><span>Now</span></div>`;
     // Anything asking for a decision is always listed in full. The rest fills
     // what is left of the screen and opens out on request.
     const hot = rows.filter(r => r.state !== 'watch').length;
@@ -7043,13 +7038,14 @@ async function refreshWatchlistPrices() {
   }
 }
 
-function openCard(id, grade, { pay, print, item, line } = {}) {
+function openCard(id, grade, { pay, print, item, line, tab } = {}) {
   if (!getCardById(id) && !_synthCardFromCollections(id)) return;
   go('predict'); selectCard(id);
   if (print && print !== 'unlimited') { try { applyPrintVariant(print, selectedCard); } catch {} }
   if (grade) _pickLadderGrade(grade);   // a PSA 9 list opens the card on PSA 9
-  // A pickup opens on the punt, at the price being asked.
-  if (pay > 0) { _puntPay = { at: `${id}|${grade}|${print || 'unlimited'}`, gbp: pay, item, line }; renderCardDecision(getCardById(id)); _predictTabActivate('strategy'); $('oddsBlock')?.scrollIntoView({ block: 'center' }); }
+  if (tab) _predictTabActivate(tab);
+  // A pickup opens on the bet, at the price being asked.
+  if (pay > 0) { _puntPay = { at: `${id}|${grade}|${print || 'unlimited'}`, gbp: pay, item, line }; renderCardDecision(getCardById(id)); _predictTabActivate('strategy'); $('oddsBlock')?.scrollIntoView({ block: 'nearest' }); }
 }
 
 // Rows across the app share one handler: open the card, or act on the control
@@ -7068,7 +7064,7 @@ function _rowClick(e) {
   }
   if (e.target.closest('a, input, select, label')) return;
   const row = e.target.closest('.wl-row[data-id]');
-  if (row && !row.classList.contains('wl-row-edit')) openCard(row.dataset.id, row.dataset.grade, { pay: +row.dataset.pay || 0, print: row.dataset.print, item: row.dataset.item, line: +row.dataset.line || 0 });
+  if (row && !row.classList.contains('wl-row-edit')) openCard(row.dataset.id, row.dataset.grade, { pay: +row.dataset.pay || 0, print: row.dataset.print, item: row.dataset.item, line: +row.dataset.line || 0, tab: row.dataset.tab });
 }
 
 function setupWishlist() {
@@ -7085,7 +7081,7 @@ function setupWishlist() {
     const el = $(id);
     el?.addEventListener('click', _rowClick);
     el?.addEventListener('keydown', e => {
-      if (e.key === 'Enter' && e.target.matches?.('.wl-row')) { e.preventDefault(); openCard(e.target.dataset.id, e.target.dataset.grade); }
+      if (e.key === 'Enter' && e.target.matches?.('.wl-row')) { e.preventDefault(); openCard(e.target.dataset.id, e.target.dataset.grade, { print: e.target.dataset.print, tab: e.target.dataset.tab }); }
     });
   }
   $('pageHome')?.addEventListener('click', e => {
@@ -7190,7 +7186,7 @@ function _ideaRowHtml(r, { avoid } = {}) {
       <div class="wl-name">${esc(card.n)}${_langTag(card)}</div>
       <div class="wl-sub"><span class="wl-set">${esc(setLine)}</span>${why ? `<span class="wl-why if-open">${esc(why)}</span>` : ''}</div>
     </div>
-    ${avoid ? '' : `<div class="wl-col if-open wl-fig"><b>${_oddsShort((gradeOddsNow(card, key) || {}).p)}</b><span>up in a year</span></div>`}
+    ${avoid ? '' : `<div class="wl-col wl-score">${ringHtml(confFor(card, key), 36)}</div>`}
     <div class="wl-col wl-now"><b>${fmtShort(gbp)}</b><span>${gradeLabel(key)}</span></div>
     <button class="wl-eye${on ? ' is-on' : ''}" type="button" data-watch="${esc(card.i)}" aria-pressed="${on}" aria-label="Watch ${esc(card.n)}">${_ICON_EYE}</button>
     ${avoid ? '' : `<button class="wl-x if-open" type="button" data-skip="${esc(card.i)}" aria-label="Not interested in ${esc(card.n)}">${_ICON_X}</button>`}
@@ -7206,7 +7202,10 @@ function renderIdeasPage() {
   });
   document.querySelectorAll('[data-ideas-panel]').forEach(p => { p.hidden = p.dataset.ideasPanel !== _ideasTab; });
   const scanning = '<div class="home-empty">Scanning the catalogue…</div>';
-  if (_ideasTab === 'pickups') {
+  if (_ideasTab === 'map') {
+    renderVintageMap();
+    _loadVintageRaw();
+  } else if (_ideasTab === 'pickups') {
     renderPickups();
     pickupsAuto();
   } else if (_ideasTab === 'best') {
@@ -7406,8 +7405,8 @@ function _pkLog() { try { return JSON.parse(localStorage.getItem(PICKUPS_LOG_KEY
 function _pkLogTips(items) {
   const log = _pkLog(), have = new Set(log.map(t => t.id));
   const add = items.filter(x => (x.level === 'alert' || (x.level === 'good' && !x.guess && x.pct != null)) && !have.has(x.id)).map(x => {
-    const card = getCardById(x.card), b = card && _puntFor(card, x.key, x.print, x.line, x.pay).p;
-    return { id: x.id, c: x.card, g: x.key, pr: x.print, pay: Math.round(x.pay), line: Math.round(x.line), p: b ? +b.win.toFixed(2) : 0, ts: x.ts };
+    const card = getCardById(x.card), b = card && confFor(card, x.key, x.print, { market: x.line, pay: x.pay });
+    return { id: x.id, c: x.card, g: x.key, pr: x.print, pay: Math.round(x.pay), line: Math.round(x.line), p: b ? b.score / 100 : 0, ts: x.ts };
   });
   if (add.length) { try { localStorage.setItem(PICKUPS_LOG_KEY, JSON.stringify([...add, ...log].slice(0, PK_LOG_MAX))); } catch {} }
 }
@@ -7417,13 +7416,13 @@ function _pkRow(x) {
   const card = getCardById(x.card);
   if (!card) return '';
   const [cls, word] = _PK_LEVEL[x.level] || _PK_LEVEL.fair;
-  const b = x.guess ? null : _puntFor(card, x.key, x.print, x.line, x.pay).p;
+  const c = x.guess ? null : confFor(card, x.key, x.print, { market: x.line, pay: x.pay });
   const why = x.level === 'check' && x.why.length ? x.why[x.why.length - 1] : x.why[0] || (x.label && x.label.ok ? 'Label checked' : x.seller ? `Seller ${x.seller}` : '');
   return `<div class="wl-row ${cls}" data-id="${esc(card.i)}" data-grade="${esc(x.key)}" data-pay="${x.pay.toFixed(2)}" data-print="${esc(x.print)}" data-item="${esc(x.id)}" data-line="${x.guess ? 0 : Math.round(x.line)}" role="link" tabindex="0">
     ${_thumb(card)}
     <div class="wl-main"><div class="wl-name">${esc(card.n)}${_langTag(card)}</div>
       <div class="wl-sub"><span class="wl-grade">${_printTag(x.print)}${gradeLabel(x.key)}</span><span class="wl-why">${esc(word + (why ? '. ' + why : ''))}</span></div></div>
-    <div class="wl-col if-open wl-odds"><b>${b ? _oddsShort(b.win) : '—'}</b><span>win</span></div>
+    <div class="wl-col wl-score">${ringHtml(c, 36)}</div>
     <div class="wl-col wl-now"><b>${fmtShort(x.pay)}</b><span>${x.guess ? 'no sale price' : `${Math.abs(Math.round(x.off * 100))}% ${x.off >= 0 ? 'under' : 'over'}`}</span></div>
     <a class="wl-ext" href="https://www.ebay.co.uk/itm/${esc(x.id)}" target="_blank" rel="noopener noreferrer">eBay</a>
   </div>`;
@@ -7491,7 +7490,7 @@ async function _alCall(method, body, path = '/alerts') {
 // What the worker needs to recognise a card and know what it is worth without
 // asking the phone: about 150 bytes a card.
 function _alHunt(card, w) {
-  const h = { i: card.i, ...pickupCard(card), a: _oddsFactors(card, 'psa8', 'unlimited').old ? 1 : 0, p: {} };
+  const h = { i: card.i, ...pickupCard(card), a: _oddsFactors(card, 'psa8', 'unlimited').old ? 1 : 0, f: _prefersSlab(card) ? getCharacterMultiplier(card.n, card) : 0, p: {} };
   const prints = ['unlimited', ...(getCollectrData(card.i) ? ['1sted', 'shadowless'] : [])];
   for (const pr of prints) for (let g = 4; g <= 10; g++) {
     const key = 'psa' + g, q = pickupRate(card, key, pr);
@@ -7655,16 +7654,16 @@ function _renderSlabLists(all) {
     if (r.call === 'grade' || r.call === 'close') { if (r.avg > 0) (r.call === 'grade' ? grade : close).push({ card, r }); continue; }
     const pick = cardRecommendedBuy(card, fx);
     const s = pick && /^psa/.test(pick.key) && hc.strategies.find(x => x.key === pick.key);
-    const o = s && strategyOdds(card, s, 'unlimited');
-    if (o) buy.push({ card, r, s, o });
+    const c = s && stratConf(card, s, 'unlimited');
+    if (c) buy.push({ card, r, s, c });
   }
-  buy.sort((a, b) => Math.round(b.o.p * 20) - Math.round(a.o.p * 20) || a.r.p - b.r.p);
+  buy.sort((a, b) => b.c.score - a.c.score || a.r.p - b.r.p);
   for (const l of [grade, close]) l.sort((a, b) => b.r.p - a.r.p);
   // The same words as the card page: a close call there is a close call here.
   const cap = _ideasShowAll ? 20 : 2, nGrade = Math.min(cap, grade.length), nClose = Math.min(cap, close.length);
-  buyEl.innerHTML = buy.length ? _fitList(buy.map(({ card, r, s, o }) => _finderRow(card, {
+  buyEl.innerHTML = buy.length ? _fitList(buy.map(({ card, r, s, c }) => _finderRow(card, {
     grade: s.key, tight: true, why: r.call === 'never' ? 'Cheaper than grading one' : `Grading pays ${oddsText(r.p)} of the time`,
-    col: _oddsShort(o.p), colCap: 'up in a year', gbp: s.today * fx, cap: gradeLabel(s.key),
+    conf: c, gbp: s.today * fx, cap: gradeLabel(s.key),
   })), 190 + Math.max(1, nGrade) * 55 + (nClose ? 36 + nClose * 55 : 0), 3) : '<div class="home-empty">No slab stands out yet. Open or watch a few cards and their PSA counts will load.</div>';
   const rows = l => l.map(({ card, r }) => _finderRow(card, {
     grade: 'raw', tight: true, why: `${oddsText(r.p)} cover the ${fmtShort(r.cost)} cost`,
@@ -7675,6 +7674,7 @@ function _renderSlabLists(all) {
 }
 
 function setupIdeas() {
+  setupVintageMap();
   $('ideasTabs')?.addEventListener('click', e => {
     const b = e.target.closest('[data-ideas]');
     if (!b) return;
@@ -7715,7 +7715,7 @@ function _focusGrade(card) {
   return gold && _isPlainGrade(gold.key) ? gold.key : 'raw';
 }
 
-const _gradeNoun = key => key === 'raw' ? 'raw copy' : gradeLabel(key);
+
 function renderCardDecision(card) {
   if (card) ensurePcFacts(card, _activePrintVariant || 'unlimited').catch(() => {});
   const host = $('cvDecide');
@@ -7729,116 +7729,383 @@ function renderCardDecision(card) {
   const gold = rs && rs.medals && rs.medals.gold;
   const now = sel && sel.today > 0 ? sel.today * fx : gradePriceGBP(card, key, print).gbp;
   const est = !!(sel && sel.estimated);
-  const sig = _lastSignal && _lastSignal.id === card.i ? _lastSignal : null;
-  let v = VERDICT[sig && sig.signal] || VERDICT.HOLD, why = sig && sig.text;
-  // The signal reads the card. It does not know that new sets mostly fall.
-  const setAge = _setAgeYears(card);
-  if (v.cls === 'is-buy' && setAge != null && setAge < 1) {
-    v = VERDICT.HOLD;
-    why = 'This set is under a year old. Most cards this new were worth less a year later, even while older ones rose.';
-  }
+  // The verdict is the score at today's price, so the word, the ring and the
+  // Strategy tab cannot disagree.
+  const at = _stratAt(sel), q = at ? betEntry(card, key, print, at.market, at.pay) : null, c = q && q.c;
+  const upTo = sel ? sel.payUpToGBP : 0;
+  const why = c ? _confWhy(q, upTo) : `${key === 'raw' ? 'Raw' : gradeLabel(key)} has no recent sold price, so there is nothing to score.`;
   const read = w ? wlRead(w) : null;
   const hit = read && read.state === 'buy';
-  const odds = sel ? strategyOdds(card, sel, print) : null;
   const slab = rs ? slabOrRawText(card, rs.strategies, print, gold && gold.key) : null;
   const target = w ? w.targetGBP : 0;
   const tile = (label, value, sub, cls) => `<div class="cv-tile ${cls || ''}"><span class="cv-l">${label}</span><span class="cv-v">${value}</span><span class="cv-s">${sub}</span></div>`;
 
   host.innerHTML = `
-    <div class="cv-verdict ${hit ? 'is-buy' : v.cls}">
-      <span class="cv-tag">${hit ? 'Buy now' : v.label}</span>
-      <span class="cv-reason">${esc(hit ? `${gradeLabel(read.grade)} · ${read.why}` : why || 'Waiting for a price to judge this card on.')}</span>
+    <div class="cv-verdict is-${c ? c.band : 'none'}" data-odds-more role="button" tabindex="0" aria-label="How this score is worked out">
+      ${ringHtml(c, 46)}
+      <span class="cv-reason"><b>${hit ? (c && c.score >= 51 ? 'Buy now' : 'At your price') : c ? CONF_WORD[c.band] : 'No score'}</b> ${esc(why)}</span>
     </div>
     <div class="cv-tiles">
-      ${gold ? tile('Best buy', gradeLabel(gold.key), fmtShort(gold.today * fx), 'cv-tile-tap" data-cv-grade="' + esc(gold.key)) : tile('Best buy', '—', 'no sold prices')}
-      ${tile('Pay up to', sel && sel.buyAllInGBP > 0 && !est ? fmtShort(sel.buyAllInGBP) : '—', est ? `${gradeLabel(key)} has no sales` : `${gradeLabel(key)}, all-in`)}
+      ${gold ? tile('Best grade', gradeLabel(gold.key), fmtShort(gold.today * fx), 'cv-tile-tap" data-cv-grade="' + esc(gold.key)) : tile('Best grade', '—', 'no sold prices')}
+      ${tile('Pay up to', upTo > 0 && !est ? fmtShort(upTo) : '—', est ? `${gradeLabel(key)} has no sales` : `${gradeLabel(key)}, all-in`)}
       <label class="cv-tile cv-tile-in"><span class="cv-l">${w ? 'Your target' : 'Watch at'}</span>
         <span class="cv-v">£<input id="cvTarget" type="number" min="0" step="1" inputmode="decimal" value="${target > 0 ? +(+target).toFixed(target >= 100 ? 0 : 2) : ''}" placeholder="${now > 0 ? Math.round(now * WL_DEFAULT_OFF) : ''}" aria-label="Target price"></span>
         <span class="cv-s">${w && (w.grade || 'raw') !== key ? `for ${gradeLabel(w.grade || 'raw')}` : gradeLabel(key)}</span></label>
     </div>
     <button class="cv-odds" type="button" data-odds-more aria-label="How these odds are worked out">
-      ${odds ? `<span><b>${oddsText(odds.p)}</b> chance a ${_gradeNoun(key)} is worth more <span class="if-open">than ${fmtShort(sel.today * fx)} </span>in a year.<span class="if-open"> In ${odds.loYear}: ${oddsText(odds.lo)}. In ${odds.hiYear}: ${oddsText(odds.hi)}.</span></span>`
-        : `<span>No sold price for a ${_gradeNoun(key)}, so no odds for it.</span>`}
+      ${q ? `<span><b>Reward</b> ${esc(_rewardWhy(q, 1))}</span><span><b>Risk</b> ${esc(_riskWhy(q, true))}</span>` : ''}
       ${slab ? `<span><b>${slab.head}</b> <span class="if-open">${esc(slab.long)}</span><span class="if-shut">${esc(slab.short)}</span></span>` : ''}
     </button>`;
   renderCardLadder(card);
-  renderOddsBlock(card, sel, print, odds, target > 0 && (w.grade || 'raw') === key ? target : 0);
+  renderOddsBlock(card, sel, print, target > 0 && (w.grade || 'raw') === key ? target : 0);
 }
 
-// Strategy tab: the card read as a bet. What a gambler weighs before putting
-// money down, worked out by punt() in pickups.js so the phone alerts agree.
-// The price is yours to change; everything else follows it.
-let _puntPay = null;           // { at: 'id|grade|print', gbp, item, line } once you type a price or open a listing
-const _puntPot = () => 12 * (_loadBudget().target || 0);
-const _pts = x => `${x < 0 ? '−' : '+'}${Math.abs(Math.round(x * 100))}`;
+// =============================================================
+// Confidence, and the bet behind it
+// =============================================================
+// One number answers "should I buy this at this price?" everywhere in the app:
+// Pickups.confidence() in pickups.js. The code here only gathers what it needs.
+// Never work out a second chance of profit at a call site.
+
+const _withPostage = (key, gbp) => gbp + (key === 'raw' ? UK_RAW_SHIPPING_GBP : estimateUkSlabShipping(gbp));
+const _pts = x => `${x < 0 ? '−' : '+'}${Math.abs(Math.round(x))}`;
 const _whole = v => fmtShort(v).replace(/\.\d\d$/, '');
-const _chance = p => p < 0.05 ? 'under 5%' : p > 0.95 ? 'over 95%' : `${Math.round(p * 100)}%`;
+const _nth = n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+const _mid = a => { const s = a.filter(x => x != null && isFinite(x)).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : null; };
+const _confNum = n => n == null ? '—' : `<b class="conf is-${Pickups.bandOf(n)}">${n}</b>`;
+const CONF_WORD = { red: 'Avoid', amber: 'Wait', green: 'Buy', blue: 'Strong buy' };
 
-function _puntFor(card, key, print, market, pay) {
-  const f = _oddsFactors(card, key, print);
-  return { f, p: Pickups.punt({ key, market, pay, shift: f.shift, minSd: f.old ? 0 : ODDS_MODERN_SPREAD, pot: _puntPot() }) };
+function ringHtml(c, size = 36) {
+  if (!c) return `<span class="ring is-none" style="--s:${size}px" role="img" aria-label="No score"><b>–</b></span>`;
+  return `<span class="ring is-${c.band}" style="--s:${size}px" role="img" aria-label="Confidence ${c.score} out of 100"><svg viewBox="0 0 36 36" aria-hidden="true"><circle class="ring-t" cx="18" cy="18" r="16"/><circle class="ring-v" cx="18" cy="18" r="16" pathLength="100" stroke-dasharray="${c.score} 100" transform="rotate(-90 18 18)"/></svg><b>${c.score}</b></span>`;
 }
 
-function _puntHtml(card, s, print, market, pay, target) {
-  const key = s.key, { f, p } = _puntFor(card, key, print, market, pay);
-  if (!p) return { head: '', tiles: '', more: '', cls: '' };
-  const call = Pickups.puntCall(p), pot = _puntPot(), hiYear = p.best.year;
-  const gain = v => `${v < 0 ? '−' : '+'}${_whole(Math.abs(v * pay))}`;
-  const why = call.key === 'solid' ? `At ${fmtShort(pay)} it makes money on average even with ${hiYear}, the best year, left out.`
-    : call.key === 'boom' ? `At ${fmtShort(pay)} it only pays if there is another year like ${hiYear}. Without that it averages ${_signPct(p.evNoBest * 100)}.`
-    : `At ${fmtShort(pay)} fees and bad years take more than the good years give back.`;
-  const tile = (l, v, sub, cls = '') => `<div class="cv-tile ${cls}"><span class="cv-l">${l}</span><span class="cv-v">${v}</span><span class="cv-s">${sub}</span></div>`;
-  const wins = p.years.map(y => y.win), lo = Math.min(...wins), hi = Math.max(...wins);
-  const facts = pcFactsFor(card.i, print), sales = facts && facts.sales ? facts.sales[key] : null;
-  const pop = key === 'raw' ? null : (popCountsFor(card, print) || {})[s.grade];
-  const m30 = cardMove30(card, print, key), dip = target && target < market * 0.995 ? dipOdds(card, key, market, _lessPostage(key, target)) : null;
-  const line = (l, v, cls = '') => v ? `<p class="punt-l ${cls}"><b>${l}</b> ${v}</p>` : '';
+// Collectr's going rate per grade and print, worked out once per reading.
+const _rateMemo = new WeakMap();
+function _rateOf(card, key, print) {
+  const d = card && getCollectrData(card.i);
+  if (!d) return null;
+  let m = _rateMemo.get(d);
+  if (!m) _rateMemo.set(d, m = new Map());
+  const k = key + '|' + print;
+  if (!m.has(k)) m.set(k, { ...Pickups.rateFrom(d, print, key, 1), y1: _histMove(d, print, key, 365), m3: _histMove(d, print, key, 90) });
+  const r = m.get(k);
+  return r.sold > 0 ? r : null;
+}
+// % change over `days`, from the reading nearest that long ago.
+function _histMove(d, print, key, days) {
+  const name = collectrPrintFor(d, print), rows = (d.price_history || []).filter(h => h.print === name && h.grade === key && h.price > 0)
+    .map(h => [Date.parse(h.date), h.price]).sort((a, b) => a[0] - b[0]);
+  if (rows.length < 4) return null;
+  const end = rows[rows.length - 1][0], at = end - days * 86400000;
+  const was = rows.reduce((a, b) => Math.abs(b[0] - at) < Math.abs(a[0] - at) ? b : a);
+  return Math.abs(was[0] - at) > 30 * 86400000 ? null : (_mid(rows.slice(-3).map(r => r[1])) / was[1] - 1) * 100;
+}
+
+// ---- The old holos a card is ranked against (data/vintage-peers.js) ----
+const _PEER_AT = { raw: 0, psa7: 1, psa8: 2, psa9: 3, psa10: 4 }, _PEER_PRINTS = ['unlimited', '1sted', 'shadowless'];
+const _RAW_DATES = ['2024-03-20', '2025-12-20', '2026-03-20', '2026-06-20', '2026-09-20', '2026-12-21'].map(d => Date.parse(d));
+const VINTAGE_RAW_KEY = 'vintage-raw-v1';
+let _peerMemo = {}, _peerSig = '', _rawMemo = null, _vintRaw = null, _vintRawAsked = false;
+
+function _studyRow(id, print) {
+  if (typeof VINTAGE_PEERS === 'undefined') return null;
+  if (!VINTAGE_PEERS.by) VINTAGE_PEERS.by = new Map(VINTAGE_PEERS.slabs.map(r => [r[0] + '|' + (r[1] ? '1sted' : 'unlimited'), r]));
+  return VINTAGE_PEERS.by.get(id + '|' + print) || null;
+}
+
+// What a grade sold for when the file was made, for the 41 cards in it. Only
+// asked when no source has a price, and only while the file is fresh.
+function _studyGradeUSD(card, g, print) {
+  const at = _PEER_AT[g > 0 ? 'psa' + g : g], r = at >= 0 && card ? _studyRow(card.i, print || 'unlimited') : null;
+  return r && Date.now() - Date.parse(VINTAGE_PEERS.asOf) < 120 * 86400000 ? r[2][at] || 0 : 0;
+}
+
+// Raw rows with their year and since-2024 moves. Newer readings from our own
+// server are used when it has them.
+function _rawPeers() {
+  if (_rawMemo || typeof VINTAGE_PEERS === 'undefined') return _rawMemo || { rows: [], mid: 0 };
+  if (!_vintRaw) { try { _vintRaw = JSON.parse(localStorage.getItem(VINTAGE_RAW_KEY) || 'null'); } catch {} }
+  const more = ((_vintRaw && _vintRaw.readings) || []).filter(r => Date.parse(r.d) > _RAW_DATES[_RAW_DATES.length - 1]).map(r => [Date.parse(r.d), r.p]);
+  const rows = VINTAGE_PEERS.raw.map(r => {
+    const s = _RAW_DATES.map((t, i) => [t, r[3 + i]]);
+    for (const [t, p] of more) s.push([t, p[`${r[2]}|${r[1]}`] || 0]);
+    const have = s.filter(x => x[1] > 0), now = have[have.length - 1], then = now[0] - 365 * 86400000;
+    const was = have.reduce((a, b) => Math.abs(b[0] - then) < Math.abs(a[0] - then) ? b : a);
+    return { id: r[0], print: _PEER_PRINTS[r[1]], usd: now[1], y1: Math.abs(was[0] - then) < 50 * 86400000 ? (now[1] / was[1] - 1) * 100 : null,
+      y5: r[3] > 0 ? (now[1] / r[3] - 1) * 100 : null, sd: r[9], fall: r[10] };
+  });
+  const mid = Math.log(1 + (_mid(rows.map(r => r.y1)) || 0) / 100);
+  for (const r of rows) r.room = r.y1 == null ? null : mid - Math.log(1 + r.y1 / 100);
+  return (_rawMemo = { rows, by: new Map(rows.map(r => [r.id + '|' + r.print, r])), mid, at: Math.max(...rows.length ? [_RAW_DATES[5]] : [0], ...more.map(m => m[0])) });
+}
+// Asked for when the graph is opened. Until the worker has the route this is a
+// 404 and the prices in the file stand.
+async function _loadVintageRaw() {
+  if (_vintRawAsked) return;
+  _vintRawAsked = true;
+  _rawPeers();
+  if (_vintRaw && Date.now() - _vintRaw.at < 86400000) return;
+  try {
+    const r = await fetch(`${getMktWorkerUrl()}/vintage-raw`, { signal: AbortSignal.timeout(20000) });
+    const d = r.ok ? await r.json() : null;
+    if (!d || !Array.isArray(d.readings) || !d.readings.length) return;
+    _vintRaw = { at: Date.now(), readings: d.readings };
+    try { localStorage.setItem(VINTAGE_RAW_KEY, JSON.stringify(_vintRaw)); } catch {}
+    _rawMemo = null; _peerSig = '';
+    if (_pageShown('pageIdeas') && _ideasTab === 'map') renderVintageMap();
+  } catch {}
+}
+
+// Every old holo with a real price in this grade, best score first, each priced
+// as if bought today at the going rate with postage.
+function betPeers(key) {
+  const at = _PEER_AT[key];
+  if (at == null || typeof VINTAGE_PEERS === 'undefined' || !cardData) return [];
+  const fx = usdToGbp(1), sig = `${fx.toFixed(4)}|${_collectrRev}|${wishlist.length}`;
+  if (sig !== _peerSig) { _peerSig = sig; _peerMemo = {}; }
+  if (_peerMemo[key]) return _peerMemo[key];
+  const all = new Map(), put = (id, print, q) => { const card = q.usd > 0 && getCardById(id); if (card) all.set(id + '|' + print, { ...q, card, key, print }); };
+  if (key === 'raw') for (const r of _rawPeers().rows) put(r.id, r.print, { ...r, record: (_studyRow(r.id, r.print) || [])[11]?.[0] });
+  else {
+    for (const r of VINTAGE_PEERS.slabs) {
+      put(r[0], r[1] ? '1sted' : 'unlimited', { usd: r[2][at], m3: r[3][at], y1: r[4][at], y5: r[5][at], sd: r[6][at], sales: r[8][at], pop: r[9][at], fall: r[10][at], record: r[11][at],
+        cheap: Pickups.cheapness({ psa7: r[2][1], psa8: r[2][2], psa9: r[2][3], psa10: r[2][4] }, key) });
+    }
+    for (const id of new Set([...VINTAGE_PEERS.slabs.map(r => r[0]), ...wishlist.map(w => w.id), ..._recentCards()])) {
+      const card = getCardById(id);
+      if (!card || !getCollectrData(id) || !_prefersSlab(card)) continue;
+      for (const print of _PEER_PRINTS) {
+        const r = _rateOf(card, key, print), was = all.get(id + '|' + print) || {};
+        if (r) put(id, print, { ...was, usd: r.sold, cheap: r.cheap ?? was.cheap, y1: r.y1 ?? was.y1, m3: r.m3 ?? was.m3, sales: r.moves ?? was.sales, pop: (popCountsFor(card, print) || {})[+key.slice(3)] ?? was.pop });
+      }
+    }
+  }
+  const list = [...all.values()].map(q => {
+    const market = q.usd * fx, pay = _withPostage(key, market), fame = getCharacterMultiplier(q.card.n, q.card);
+    const c = Pickups.confidence({ key, market, pay, cheap: q.cheap, room: q.room, fame, thin: q.sales != null && q.sales <= Pickups.RULES.thin });
+    return { ...q, market, pay, fame, c, p: Pickups.punt({ key, market, pay, shift: c.shift }) };
+  }).sort((a, b) => b.c.score - a.c.score || b.c.jump - a.c.jump);
+  list.forEach((q, i) => { q.rank = i + 1; });
+  return (_peerMemo[key] = list);
+}
+
+// What is known about one card in one grade, whatever the price.
+function _betFacts(card, key, print) {
+  const f = _oddsFactors(card, key, print), r = key === 'raw' ? null : _rateOf(card, key, print), facts = pcFactsFor(card.i, print);
+  const study = _studyRow(card.i, print), at = _PEER_AT[key];
+  const sales = r && r.moves != null ? r.moves : facts && facts.sales && facts.sales[key] != null ? facts.sales[key] : study && at != null ? study[8][at] : null;
+  let cheap = null, room = null;
+  if (f.old && at > 0) {
+    // Real sales only: a grade priced by ratio would always look about right.
+    const rungs = gradeLadderUSD(card, 0, print), q = study ? { psa7: study[2][1], psa8: study[2][2], psa9: study[2][3], psa10: study[2][4] } : {};
+    for (const g of [7, 8, 9, 10]) if (!rungs[g].estimated) q['psa' + g] = rungs[g].usd;
+    cheap = Pickups.cheapness(q, key);
+  } else if (f.old && key === 'raw') room = (_rawPeers().by?.get(card.i + '|' + print) || {}).room ?? null;
+  return { f, cheap, room, fame: f.old ? getCharacterMultiplier(card.n, card) : 0, shift: f.shift, minSd: f.old ? 0 : ODDS_MODERN_SPREAD,
+    thin: sales != null && sales <= Pickups.RULES.thin, untested: !f.old && key !== 'raw', sales };
+}
+
+// The score for one card, grade and print. `at` gives the price: { market, pay },
+// the going rate without postage and what you would pay with it. Left out, it is
+// today's going rate. Null when the only price is an estimate.
+function confFor(card, key, print = 'unlimited', at) {
+  if (!card || !_isPlainGrade(key)) return null;
+  let { market, pay } = at || {};
+  if (!(market > 0)) {
+    const p = gradePriceGBP(card, key, print);
+    if (!(p.gbp > 0) || p.est) return null;
+    const all = key === 'raw' ? p.gbp + UK_RAW_SHIPPING_GBP : p.gbp;
+    market = _lessPostage(key, all); pay = pay > 0 ? pay : all;
+  }
+  return Pickups.confidence({ key, market, pay, ..._betFacts(card, key, print) });
+}
+// A row of the open card's own table, at the price it shows. A price you typed
+// in is the card alone; every other one has postage on it.
+function _stratAt(s) {
+  if (!s || s.na || s.estimated || !(s.today > 0) || !_isPlainGrade(s.key)) return null;
+  const t = s.today * usdToGbp(1), post = s.key === 'raw' ? UK_RAW_SHIPPING_GBP : estimateUkSlabShipping(t);
+  return { market: s.overridden ? t : t - post, pay: s.overridden ? t + post : t };
+}
+const stratConf = (card, s, print) => { const at = _stratAt(s); return at ? confFor(card, s.key, print, at) : null; };
+// The most to pay, all in, for the ring to be green.
+function greenPrice(card, key, print, market) {
+  return market > 0 ? Pickups.payFor({ key, market, ..._betFacts(card, key, print) }, 51) : null;
+}
+
+// ---- One line each for the score, the reward and the risk ----
+const _confWhy = (q, green) => `${Math.round(q.p.win * 100)} in 100 like this made money in a year, after fees.${
+  q.untested ? ' Ten points off: modern slabs are untested.' : q.thin ? ' Five points off: it hardly ever sells.' : ''}${
+  green > 0 ? ` ${q.c.score >= 51 ? 'Green up to' : 'Green at'} ${fmtShort(green)}.` : ''}`;
+const _PART_WHY = {
+  price: q => `It is ${Math.round((1 - q.pay / q.market) * 100)}% under what it sells for.`,
+  cheap: q => `It is ${Math.round((1 - Math.exp(-q.cheap)) * 100)}% cheap for its other grades, and cheap ones rose more often.`,
+  room: q => `It ${q.y1 < 0 ? 'fell' : 'rose'} ${Math.abs(Math.round(q.y1))}% in a year while others rose ${Math.round((Math.exp(_rawPeers().mid) - 1) * 100)}%. Laggards tended to catch up.`,
+  fame: () => 'Popular Pokémon did better, four years in five.',
+};
+function _rewardWhy(q, n = 2) {
+  const top = q.c.parts.filter(p => _PART_WHY[p.key] && p.pts > 0).sort((a, b) => b.pts - a.pts).slice(0, n);
+  return top.length ? top.map(p => _PART_WHY[p.key](q)).join(' ') : 'Nothing special. It needs the whole market to rise.';
+}
+// How far the middle old holo has risen in a year, in this grade.
+function _heat(key) {
+  if (typeof VINTAGE_PEERS === 'undefined' || _PEER_AT[key] == null) return null;
+  return key === 'raw' ? (Math.exp(_rawPeers().mid) - 1) * 100 : _mid(VINTAGE_PEERS.slabs.map(r => r[4][_PEER_AT[key]]));
+}
+function _heatWhy(q, short) {
+  const g = Pickups.groupOf(q.key), m = q.f.old ? _heat(q.key) : null, then = Math.round((Math.exp(Pickups.BY_YEAR[g][0][0]) - 1) * 100);
+  if (short) return m > 0 ? `Up ${Math.round(m)}% in a year. Buyers after the 2020 boom lost ${-then}%.` : '';
+  return m > 0 ? `Old ${q.key === 'raw' ? 'raw holos' : gradeLabel(q.key) + 's'} are up ${Math.round(m)}% in a year. The last boom ended with 2021’s buyers ${-then}% down a year later.` : '';
+}
+function _riskWhy(q, short) {
+  if (q.f.young) return `The set is ${q.f.age < 1 ? 'under a year' : 'about a year'} old, and most new sets fell.`;
+  if (q.f.spike) return `It is up ${q.f.spike}% in three months. Cards that jump like that did worse after.`;
+  if (q.untested) return 'Modern slabs have not been tested, so this is a rough guide.';
+  if (q.thin) return `It hardly ever sells, so ${fmtShort(q.market)} is a rough price.`;
+  return _heatWhy(q, short) || `One year in ten it loses ${_whole(-q.p.worst10 * q.pay)} or more.`;
+}
+
+// ---- The panel at the top of Strategy ----
+let _puntPay = null;           // { at: 'id|grade|print', gbp, item, line } once you type a price or open a listing
+let _betVs = null;             // 'id|print' of the card being compared
+const _puntPot = () => 12 * (_loadBudget().target || 0);
+
+// Everything about one card at one price. `full` adds what its peers know.
+function betEntry(card, key, print, market, pay, full) {
+  const x = _betFacts(card, key, print), c = Pickups.confidence({ key, market, pay, ...x });
+  if (!c) return null;
+  const peer = full && betPeers(key).find(q => q.card.i === card.i && q.print === print) || {}, r = _rateOf(card, key, print), at = _PEER_AT[key];
+  const rawRow = key === 'raw' ? _rawPeers().by?.get(card.i + '|' + print) : null, study = _studyRow(card.i, print);
+  return { ...peer, ...x, card, key, print, market, pay, c, rank: null,
+    p: Pickups.punt({ key, market, pay, shift: c.shift, minSd: x.minSd, pot: _puntPot() }),
+    y1: (key === 'raw' ? rawRow && rawRow.y1 : r && r.y1) ?? (key !== 'raw' && study && at ? study[4][at] : null) ?? null,
+    pop: key === 'raw' ? null : (popCountsFor(card, print) || {})[+key.slice(3)] ?? peer.pop ?? null };
+}
+
+// [label, value, how it reads, which end is more of it, hidden when closed]
+const _pc = v => `${Math.round(v)}%`;
+const _FAME_WORD = v => v >= 1.6 ? 'Very high' : v >= 1.25 ? 'High' : v >= 1.05 ? 'Some' : 'Ordinary';
+const _BET_SIDES = [
+  ['Reward', 'reward', [
+    ['Average result', q => q.p.ev, v => _signPct(v * 100)],
+    ['Jumps 25% in a year', q => q.c.jump, v => _pc(v * 100)],
+    ['Cheap for its grades', q => q.key === 'raw' ? null : q.cheap, v => Math.abs(v) < 0.005 ? 'level' : `${Math.round(Math.abs(1 - Math.exp(-v)) * 100)}% ${v > 0 ? 'under' : 'over'}`],
+    ['Behind the others', q => q.key === 'raw' ? q.room : null, v => Math.abs(v) < 0.005 ? 'level' : `${Math.round(Math.abs(Math.exp(v) - 1) * 100)}% ${v > 0 ? 'behind' : 'ahead'}`],
+    ['Demand', q => q.fame || null, v => _FAME_WORD(v)],
+    ['Rise since 2021', q => q.key === 'raw' ? null : q.y5, v => _signPct(v), 1, 1],
+    ['Rise since March 2024', q => q.key === 'raw' ? q.y5 : null, v => _signPct(v), 1, 1],
+    ['Its past buyers who won', q => q.record, _pc, 1, 1],
+  ]],
+  ['Risk', 'risk', [
+    ['Loses money', q => 1 - q.p.win, v => _pc(v * 100)],
+    ['One in ten loses', q => -q.p.worst10, (v, q) => v > 0 ? `${_whole(v * q.pay)}+` : 'nothing'],
+    ['Worst fall', q => q.fall, v => `−${Math.round(v)}%`],
+    ['Monthly swing', q => q.sd, v => `±${Math.round(v)}%`],
+    ['Sales in 90 days', q => q.sales, v => v < 1 ? 'under 1' : String(Math.round(v)), -1, 1],
+    ['Copies graded', q => q.pop, v => (+v).toLocaleString('en-GB'), 1, 1],
+  ]],
+];
+// Where a value stands among the peers: its place, and the share it beats.
+function _place(q, peers, get, dir) {
+  const v = get(q);
+  if (v == null || !isFinite(v)) return null;
+  const others = peers.filter(x => !(x.card.i === q.card.i && x.print === q.print)).map(get).filter(x => x != null && isFinite(x));
+  if (others.length < 12) return { v };
+  const above = others.filter(x => dir > 0 ? x > v : x < v).length, level = others.filter(x => x === v).length;
+  return { v, n: above + 1, of: others.length + 1, share: (others.length - above - level / 2) / others.length };
+}
+function _betSide(q, vs, peers, [title, cls, metrics]) {
+  const rows = [], got = [], gotVs = [];
+  for (const [label, get, fmt, dir = 1, hide] of metrics) {
+    const a = _place(q, peers, get, dir), b = vs && _place(vs, peers, get, dir);
+    if (!a) continue;
+    if (a.share != null) got.push(a.share);
+    if (b && b.share != null) gotVs.push(b.share);
+    rows.push(`<div class="bet-m${hide ? ' if-open' : ''}"><span class="bet-ml">${label}</span><span class="bet-mv"><b>${fmt(a.v, q)}</b>${a.n ? ` <span>(${a.n})</span>` : ''}</span>
+      ${a.share != null ? `<i class="bet-b"><i style="width:${Math.max(2, a.share * 100).toFixed(0)}%"></i></i>${vs ? `<i class="bet-b is-vs"><i style="width:${b && b.share != null ? Math.max(2, b.share * 100).toFixed(0) : 0}%"></i></i>` : ''}` : ''}</div>`);
+  }
+  const avg = a => a.length >= 3 ? Math.round(a.reduce((x, y) => x + y, 0) / a.length * 100) : null, s = avg(got), sv = avg(gotVs);
+  return `<section class="bet-side is-${cls}"><h4><b>${s ?? ''}</b> ${title}${sv != null ? ` <span>v ${sv}</span>` : ''}</h4><p>${esc(cls === 'reward' ? _rewardWhy(q) : _riskWhy(q))}</p>${rows.join('')}</section>`;
+}
+// Value against what you would expect, as a bar each.
+function _betVersus(q) {
+  const usual = Pickups.punt({ key: q.key, market: q.market, pay: _withPostage(q.key, q.market) }).win * 100, mids = q.f.old ? _heat(q.key) : null, out = [];
+  const row = (label, v, e, val, diff, good) => {
+    const top = Math.max(Math.abs(v), Math.abs(e), 1e-9);
+    out.push(`<div class="bet-x"><span class="bet-ml">${label}</span><span class="bet-xb"><i class="bet-b"><i style="width:${Math.max(1, Math.abs(v) / top * 100).toFixed(0)}%"></i></i><i class="bet-b is-vs"><i style="width:${Math.max(1, Math.abs(e) / top * 100).toFixed(0)}%"></i></i></span><b>${val}</b><span class="${good === 0 ? '' : good > 0 ? 'is-up' : 'is-down'}">${diff}</span></div>`);
+  };
+  const win = q.p.win * 100, dw = Math.round(win) - Math.round(usual);
+  row('Chance of profit', win, usual, _pc(win), `${_pts(dw)} v usual ${_pc(usual)}`, dw);
+  if (q.cheap != null) {
+    const fair = _withPostage(q.key, q.market * Math.exp(q.cheap)), d = q.pay - fair;
+    row('Price', q.pay, fair, fmtShort(q.pay), `${_whole(Math.abs(d))} ${d < 0 ? 'under' : 'over'} expected`, Math.abs(d) < fair * 0.02 ? 0 : -d);
+  } else row('Price', q.pay, q.market, fmtShort(q.pay), `${_whole(Math.abs(q.pay - q.market))} ${q.pay < q.market ? 'under' : 'over'} going rate`, Math.abs(q.pay - q.market) < q.market * 0.05 ? 0 : q.market - q.pay);
+  if (q.y1 != null && mids != null) row('Past year', q.y1, mids, _signPct(q.y1), `${_pts(q.y1 - mids)} v others`, 0);
+  return out.join('');
+}
+
+const _PART_LABEL = {
+  start: q => `${q.key === 'raw' ? 'Raw cards' : q.key === 'psa10' ? 'PSA 10s' : 'PSA 1 to 9s'} at the going rate`,
+  price: q => { const d = Math.round((q.pay / q.market - 1) * 100); return d === 0 ? 'You pay the going rate' : `You pay ${Math.abs(d)}% ${d < 0 ? 'under' : 'over'} it${d > 0 && Math.abs(q.pay - _withPostage(q.key, q.market)) < 1 ? ', in postage' : ''}`; },
+  cheap: q => q.cheap > 0 ? 'Cheap for its other grades' : 'Dear for its other grades',
+  room: q => q.room > 0 ? 'Has risen less than others' : 'Has risen more than others',
+  fame: q => q.fame > 1.12 ? 'Popular Pokémon' : 'Less collected Pokémon',
+  set: q => q.f && q.f.spike ? `Up ${q.f.spike}% in three months` : 'New set',
+  thin: () => 'Hardly ever sells',
+  untested: () => 'Modern slabs are untested',
+};
+const _sumRow = (l, v, cls = '') => `<div class="bet-s ${cls}"><span>${l}</span><b>${v}</b></div>`;
+
+function _betHtml(q, target) {
+  const { c, p, key, print, card } = q, peers = betPeers(key), here = peers.find(x => x.card.i === card.i && x.print === print);
+  const vs = _betVs ? peers.find(x => `${x.card.i}|${x.print}` === _betVs && x !== here) : null;
+  const green = greenPrice(card, key, print, q.market), place = here && 1 + peers.filter(x => x !== here && x.c.score > c.score).length;
+  const worth = (1 + p.ev) * q.pay / (1 - Pickups.SELL_FEE), made = p.ev * q.pay, pot = _puntPot(), h = Pickups.HEDGE[Pickups.groupOf(key)];
+  const dip = target && target < q.market * 0.995 ? dipOdds(card, key, q.market, _lessPostage(key, target)) : null;
   return {
-    cls: call.key === 'solid' ? 'is-buy' : '',
-    head: `<span class="cv-tag">${call.label}</span><span class="cv-reason">${esc(why)}</span>`,
-    tiles: tile('Win chance', _chance(p.win), `needs ${_chance(p.breakEven)}`)
-      + tile('Average result', _signPct(p.ev * 100), `${gain(p.ev)} a go`, p.ev > 0 ? 'is-good' : 'is-bad')
-      + tile('Top price', fmtShort(p.maxPay), `<span class="if-open">still pays </span>without ${hiYear}`)
-      + tile('One in ten loses', p.worst10 < 0 ? _whole(-p.worst10 * pay) + '+' : 'nothing', p.worst10 < 0 ? `${Math.round(-p.worst10 * 100)}% or more` : 'even then')
-      + tile('Most to stake', p.stake > 0 ? fmtShort(p.stake) : 'nothing', `of ${fmtShort(pot)}<span class="if-open"> a year</span><span class="if-shut">/yr</span>`)
-      + tile('Edge', `${_pts(p.edge)} pts`, `fair odds ${Pickups.chalk(p.win)}`, 'if-open')
-      + tile('A win pays', _signPct(p.avgWin * 100), `a loss costs ${Math.round(p.avgLoss * 100)}%`, 'if-open')
-      + tile('Against the line', p.line >= 0 ? `${Math.round(p.line * 100)}% under` : `${Math.round(-p.line * 100)}% over`, `sells at ${fmtShort(market)}`, 'if-open'),
-    more: line('By year', `It would have won ${_chance(lo)} of the time in ${p.years[wins.indexOf(lo)].year} and ${_chance(hi)} in ${p.years[wins.indexOf(hi)].year}. Nothing tested could tell which kind of year was coming.`)
-      + line('Time in hand', `Bought at the going rate, ${p.hold.map((h, i) => `${Math.round(h * 100)}% were ahead after ${i + 1}${i ? '' : ' year'}`).join(', ').replace(/, ([^,]*)$/, ' and $1')} years.`)
-      + line('House’s cut', `eBay keeps 12.8% when you sell, so sold tomorrow this ${p.houseCut >= 0 ? `loses ${Math.round(p.houseCut * 100)}%, which the wait has to win back` : `would still make ${Math.round(-p.houseCut * 100)}%`}.`, 'if-open')
-      + line('Easy to sell', sales == null ? '' : `${{ thick: 'Yes', medium: 'Sometimes', thin: 'No, so treat the price as a rough guide' }[_liquidityLabel(pop, sales)]}: ${sales < 1 ? 'one sale or fewer' : `about ${Math.round(sales)} ${Math.round(sales) === 1 ? 'sale' : 'sales'}`} in 90 days${pop ? `, ${(+pop).toLocaleString('en-GB')} graded ${gradeLabel(key)}` : ''}.`)
-      + line('Form', m30 == null ? '' : `${_signPct(m30)} in 30 days. Shown because you would want it, not counted: it did not predict the next year.`, 'if-open')
-      + line('Waiting', dip == null ? '' : `${oddsText(dip)} chance it falls to your ${fmtShort(target)} within six months.`)
-      + `<p class="rt-note">${[
-        f.young ? `Marked down because the set is ${f.age < 1 ? 'under a year' : 'about a year'} old: cards this new did far worse. ` : '',
-        f.spike ? `Marked down because it is up ${f.spike}% in three months: cards that jump like that did worse. ` : '',
-        'A win is selling a year later for more than you paid, after that cut; the chance on Overview is before it. Old cards rise and fall together, so five of them are closer to one bet: keep them all inside one stake. ',
-        f.old ? 'Measured on 41 cards of this age, 2020 to 2026.' : 'Measured on older cards. Modern slabs have not been tested, so treat this as a rough guide.',
-      ].join('')}</p>`,
+    ring: ringHtml(c, 64),
+    word: `<b>${CONF_WORD[c.band]}</b><span>${esc(_confWhy(q, green))}</span>`,
+    place: place ? `${_nth(place)} of ${peers.length}` : '',
+    body: `<div class="bet-xs">${_betVersus(q)}</div>
+      <p class="rt-note">${here ? `Pale bars are what you would expect. Brackets show its place among ${peers.length} old holos at their going rates${vs ? `; grey bars are ${esc(vs.card.n)}` : ''}.`
+        : q.f.old ? 'Pale bars are what you would expect. ' + (peers.length ? `Brackets show where it would place among ${peers.length} old holos.` : 'Only raw and PSA 7 to 10 are ranked against other old holos.') : 'Pale bars are what you would expect. Only old holos are ranked: modern cards have not been measured the same way.'}</p>
+      <div class="bet-sides">${_BET_SIDES.map(s => _betSide(q, vs, here || q.f.old ? peers : [], s)).join('')}</div>
+      <div class="bet-sums">
+        <section><h4>How the ${c.score} is worked out</h4>${c.parts.map(x => _sumRow(_PART_LABEL[x.key](q), x.key === 'start' ? x.pts : _pts(x.pts), x.key === 'start' ? '' : x.pts > 0 ? 'is-plus' : x.pts < 0 ? 'is-minus' : '')).join('')}${_sumRow('Confidence', c.score, 'is-sum')}</section>
+        <section><h4>How the profit is worked out</h4>${_sumRow('Average price a year on', fmtShort(worth))}${_sumRow('eBay keeps 12.8%', '−' + fmtShort(worth * Pickups.SELL_FEE))}${_sumRow('You pay, postage included', '−' + fmtShort(q.pay))}${_sumRow('Average result', `${made < 0 ? '−' : '+'}${fmtShort(Math.abs(made))}`, 'is-sum')}</section>
+      </div>
+      <h4 class="bet-h">What it did, by year bought</h4>
+      <div class="bet-years">${p.years.map(y => `<div><span>${y.year}</span><b class="is-${Pickups.bandOf(Math.round(y.win * 100))}">${_pc(y.win * 100)}</b><span>${_signPct(y.avg * 100)}</span></div>`).join('')}</div>
+      <p class="rt-note">Chance of profit and average result for this grade, had you bought at this price in each year. Nothing tested could tell which kind of year was coming, so the score is their average.</p>
+      <h4 class="bet-h">Hedging it</h4>
+      <div class="bet-years is-hedge">${[['One card', h.one], ['Three at once', h.three], ['Three, 6 months apart', h.apart], ['One, 20% cheaper', h.under]].map(([l, v]) => `<div><span>${l}</span><b>−${_pc(v * 100)}</b></div>`).join('')}</div>
+      <p class="rt-note">What the worst year in ten cost. Old cards rise and fall together, so buying more of them at once barely helps. Paying less and spacing them out does.${
+        pot > 0 ? p.stake > 0 ? p.stake >= q.pay ? ` It fits your ${_whole(pot)} a year.` : ` A sensible stake from ${_whole(pot)} a year is <b>${_whole(p.stake)}</b>, so at ${_whole(q.pay)} this is a big bet for your budget.` : ' At this price the sensible stake is nothing.' : ''}${
+        dip == null ? '' : ` ${oddsText(dip)} chance it falls to your ${fmtShort(target)} within six months.`}</p>
+      <p class="rt-note">${q.f.old ? `Worked out from 41 old holos, 2021 to 2026. On cards it had not seen, scores of 26 to 50 made money ${_pc(Pickups.HITS.amber * 100)} of the time, 51 to 75 ${_pc(Pickups.HITS.green * 100)}, 76 and over ${_pc(Pickups.HITS.blue * 100)}. Price, year, cheapness and demand count. The other figures are shown because you would want them, but they did not predict anything.`
+        : key === 'raw' ? 'Worked out from raw cards of every age since 2024 and old holos since 2021.' : 'Worked out from older cards. Modern slabs have not been tested, so ten points come off.'}</p>`,
   };
 }
 
-function renderOddsBlock(card, s, print, o, target) {
+function renderOddsBlock(card, s, print, target) {
   const host = $('oddsBlock');
   if (!host) return;
-  if (!o) { host.innerHTML = ''; return; }
-  const today = s.today * usdToGbp(1), at = `${card.i}|${s.key}|${print}`;
-  const own = _puntPay && _puntPay.at === at ? _puntPay : null;
+  const base = _stratAt(s);
+  if (!base) { host.innerHTML = s && s.estimated ? `<p class="rt-note">No ${gradeLabel(s.key)} has sold lately, so there is no price to score it on. Pick a grade with a sold price on Overview.</p>` : ''; host._punt = null; return; }
+  const at = `${card.i}|${s.key}|${print}`, own = _puntPay && _puntPay.at === at ? _puntPay : null;
   // A pickup keeps the going rate it was judged against, so the list, the alert
   // and this agree.
-  const market = own && own.line > 0 ? own.line : s.overridden ? today : _lessPostage(s.key, today);
-  const pay = own ? own.gbp : today;
-  const h = _puntHtml(card, s, print, market, pay, target);
+  const market = own && own.line > 0 ? own.line : base.market, pay = own ? own.gbp : base.pay;
+  const q = betEntry(card, s.key, print, market, pay, true), h = _betHtml(q, target), peers = betPeers(s.key), full = _withPostage(s.key, market);
   const quick = (gbp, label, cls = '') => `<button class="chip ${cls}" type="button" data-punt="${gbp.toFixed(2)}">${label}</button>`;
+  const names = [...peers].sort((a, b) => a.card.n.localeCompare(b.card.n));
   host._punt = { card, s, print, market, target, at };
-  host.innerHTML = `<h3 class="cv-h2">The punt: ${_printTag(print)}${gradeLabel(s.key)}</h3>
-    <div class="cv-verdict punt-head ${h.cls}">${h.head}</div>
-    <div class="cv-tiles punt-tiles"><label class="cv-tile cv-tile-in"><span class="cv-l">If you pay</span>
-      <span class="cv-v">£<input id="puntPay" type="number" min="1" step="1" inputmode="decimal" value="${+pay.toFixed(pay >= 100 ? 0 : 2)}" aria-label="Price you would pay, postage included"></span>
-      <span class="cv-s">all in</span></label><div class="punt-out">${h.tiles}</div></div>
-    <div class="chips punt-quick">${own && own.item ? `<a class="chip punt-buy" href="https://www.ebay.co.uk/itm/${esc(own.item)}" target="_blank" rel="noopener noreferrer">Open on eBay</a>` : ''}${quick(today, 'Going rate')}${quick(today * 0.9, '10% under', own && own.item ? 'if-open' : '')}${quick(today * 0.8, '20% under')}${target && target < today * 0.995 ? quick(target, `Your ${fmtShort(target)}`) : ''}</div>
-    <div class="punt-more">${h.more}</div>`;
+  host.innerHTML = `<div class="bet-nav">${h.place ? `<button class="bet-step" type="button" data-bet-step="-1" aria-label="Card ranked above">‹</button>` : ''}<span><b>${_printTag(print)}${gradeLabel(s.key)}</b> <span class="bet-place">${h.place}</span></span>${h.place ? `<button class="bet-step" type="button" data-bet-step="1" aria-label="Card ranked below">›</button>` : ''}</div>
+    <div class="bet-head"><span class="bet-ring">${h.ring}</span><div class="bet-word">${h.word}</div>
+      <label class="cv-tile cv-tile-in"><span class="cv-l">If you pay</span><span class="cv-v">£<input id="puntPay" type="number" min="1" step="1" inputmode="decimal" value="${+pay.toFixed(pay >= 100 ? 0 : 2)}" aria-label="Price you would pay, postage included"></span></label></div>
+    <div class="chips punt-quick">${own && own.item ? `<a class="chip punt-buy" href="https://www.ebay.co.uk/itm/${esc(own.item)}" target="_blank" rel="noopener noreferrer">Open on eBay</a>` : ''}${quick(full, 'Going rate')}${quick(full * 0.9, '−10%', own && own.item ? 'if-open' : '')}${quick(full * 0.8, '−20%')}${target && target < full * 0.995 ? quick(target, `Your ${fmtShort(target)}`) : ''}${
+      h.place ? `<select class="chip bet-vs" id="betVs" aria-label="Compare with another card"><option value="">Compare with…</option>${names.filter(x => x.card.i !== card.i || x.print !== print).map(x => `<option value="${esc(x.card.i)}|${x.print}"${_betVs === `${x.card.i}|${x.print}` ? ' selected' : ''}>${esc(`${x.card.n}, ${_printTag(x.print)}${x.card.s}`)}</option>`).join('')}</select>` : ''}</div>
+    <div class="bet-body">${h.body}</div>`;
 }
 
 // A new price redraws everything except the box being typed in.
@@ -7846,15 +8113,100 @@ function _puntSet(gbp, fromBox) {
   const host = $('oddsBlock'), c = host && host._punt;
   if (!c || !(gbp > 0)) return;
   _puntPay = { ...(_puntPay && _puntPay.at === c.at ? _puntPay : null), at: c.at, gbp };
-  const h = _puntHtml(c.card, c.s, c.print, c.market, gbp, c.target);
-  const head = host.querySelector('.punt-head');
-  head.innerHTML = h.head; head.classList.toggle('is-buy', h.cls === 'is-buy');
-  host.querySelector('.punt-out').innerHTML = h.tiles;
-  host.querySelector('.punt-more').innerHTML = h.more;
+  const h = _betHtml(betEntry(c.card, c.s.key, c.print, c.market, gbp, true), c.target);
+  host.querySelector('.bet-ring').innerHTML = h.ring;
+  host.querySelector('.bet-word').innerHTML = h.word;
+  host.querySelector('.bet-place').textContent = h.place;
+  host.querySelector('.bet-body').innerHTML = h.body;
   if (!fromBox) $('puntPay').value = +gbp.toFixed(gbp >= 100 ? 0 : 2);
 }
+// The arrows walk the ranking, in the same grade.
+function _betStep(by) {
+  const c = $('oddsBlock')?._punt, peers = c ? betPeers(c.s.key) : [], i = peers.findIndex(x => x.card.i === c.card.i && x.print === c.print);
+  const to = i < 0 ? null : peers[(i + by + peers.length) % peers.length];
+  if (to) openCard(to.card.i, to.key, { print: to.print, tab: 'strategy' });
+}
 
-const _MEDAL = { gold: 'Best buy', silver: 'Step up', bronze: 'Cheapest<span class="if-open"> way in</span>' };
+// ---- Ideas → Graph: every old holo in one picture ----
+let _mapKey = 'raw', _mapSel = null, _mapDots = [];
+const _MAP_TICKS = [-75, -50, 0, 50, 100, 200, 400, 900, 1900, 3900];
+function renderVintageMap() {
+  const host = $('vintageMap'), listEl = $('mapList');
+  if (!host || !listEl) return;
+  document.querySelectorAll('#mapGrades .chip').forEach(b => { b.classList.toggle('is-on', b.dataset.map === _mapKey); b.setAttribute('aria-pressed', b.dataset.map === _mapKey); });
+  const raw = _mapKey === 'raw', cap = getMaxBudgetGBP(), rise = q => raw ? q.y5 : q.y1;
+  const all = betPeers(_mapKey).filter(q => rise(q) != null), list = all.filter(q => q.pay <= cap), over = all.length - list.length;
+  const W = Math.max(260, Math.round(host.clientWidth)), open = _isOpenWidth(), H = Math.round(Math.max(210, Math.min(open ? 400 : 270, (window.innerHeight - _barsHeight()) * (!open ? 0.43 : window.innerHeight < 700 ? 0.4 : 0.5))));
+  if (list.length < 3) { host.innerHTML = `<div class="home-empty">${all.length ? `Only ${list.length} of these ${all.length} are under your ${fmtShort(cap)} limit. Raise it to see more.` : 'No prices for this grade yet.'}</div>`; listEl.innerHTML = ''; $('mapNote').textContent = ''; $('mapPick').innerHTML = ''; return; }
+  const L = 34, R = 8, T = 6, B = 34, lx = v => Math.log(1 + Math.max(v, -90) / 100);
+  const xs = list.map(q => lx(rise(q))), ys = list.map(q => q.c.jump * 100);
+  const x0 = Math.min(...xs) - 0.08, x1 = Math.max(...xs) + 0.08, lo = Math.min(...ys), hi = Math.max(...ys), room = (hi - lo || 4) * 26 / (H - T - B - 52), y0 = lo - room, y1 = hi + room;   // a clear strip top and bottom for the corner labels
+  const X = v => L + (v - x0) / (x1 - x0) * (W - L - R), Y = v => T + (y1 - v) / (y1 - y0) * (H - T - B);
+  const step = y1 - y0 > 24 ? 10 : y1 - y0 > 9 ? 5 : 2, yt = []; for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step) yt.push(v);
+  let last = -99; const xt = _MAP_TICKS.filter(v => { const x = X(lx(v)); if (x < L + 12 || x > W - 16 || x - last < 52) return false; last = x; return true; });
+  const mx = X(_mid(xs)), my = Y(_mid(ys));
+  _mapDots = list.map((q, i) => ({ q, x: X(xs[i]), y: Y(ys[i]) }));
+  // Names for the most likely to jump, wherever one fits without touching another.
+  const best = [..._mapDots].sort((a, b) => b.q.c.jump - a.q.c.jump || b.q.c.score - a.q.c.score), names = [];
+  if (!_mapDots.some(d => _mapId(d.q) === _mapSel)) _mapSel = _mapId(best[0].q);
+  const at = _mapDots.find(d => _mapId(d.q) === _mapSel), boxes = [{ x: at.x - 6, y: at.y - 9, w: 12, h: 18, own: at }];
+  for (const d of best.slice(0, 14)) {
+    if (names.length >= (open ? 6 : 4)) break;
+    const t = d.q.card.n + (d.q.print === '1sted' ? ' 1st Ed' : d.q.print === 'shadowless' ? ' Shadowless' : ''), w = t.length * 6.6;
+    const right = d.x + 12 + w < W - 2, b = { x: right ? d.x + 12 : d.x - 12 - w, y: d.y - 8, w, h: 16 };
+    if (b.x < L || boxes.some(o => o.own !== d && b.x < o.x + o.w + 4 && o.x < b.x + b.w + 4 && b.y < o.y + o.h && o.y < b.y + b.h)) continue;
+    boxes.push(b); names.push(`<text class="map-n" x="${(right ? d.x + 12 : d.x - 12).toFixed(1)}" y="${(d.y + 4).toFixed(1)}" text-anchor="${right ? 'start' : 'end'}">${esc(t)}</text>`);
+  }
+  const watched = new Set(wishlist.map(w => w.id)), corner = (x, y, a, t) => `<text class="map-c" x="${x}" y="${y}" text-anchor="${a}">${t}</text>`;
+  host.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" tabindex="0" aria-label="${gradeLabel(_mapKey)}: chance of a 25% jump against how far it has risen. ${list.length} cards. Use the arrow keys to move between them.">
+    ${yt.map(v => `<line class="map-g" x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/><text class="map-t" x="${L - 6}" y="${(Y(v) + 4).toFixed(1)}" text-anchor="end">${v}%</text>`).join('')}
+    ${xt.map(v => `<text class="map-t" x="${X(lx(v)).toFixed(1)}" y="${H - B + 16}" text-anchor="middle">${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}%</text>`).join('')}
+    <line class="map-m" x1="${mx.toFixed(1)}" x2="${mx.toFixed(1)}" y1="${T}" y2="${H - B}"/><line class="map-m" x1="${L}" x2="${W - R}" y1="${my.toFixed(1)}" y2="${my.toFixed(1)}"/>
+    <text class="map-a" x="${W - R}" y="${H - 3}" text-anchor="end">${raw ? 'Rise since March 2024' : 'Rise in the past year'}</text>
+    ${best.slice().reverse().map(d => `<circle class="map-d is-${d.q.c.band}${watched.has(d.q.card.i) ? ' is-mine' : ''}" cx="${d.x.toFixed(1)}" cy="${d.y.toFixed(1)}" r="${raw ? 4 : 5}"/>`).join('')}
+    ${corner(L + 4, T + 11, 'start', W < 320 ? 'Primed' : 'Primed: yet to rise')}${corner(W - R - 2, T + 11, 'end', W < 320 ? 'Best' : 'Best: rising, not dear')}${corner(L + 4, H - B - 5, 'start', 'Quiet')}${corner(W - R - 2, H - B - 5, 'end', 'Already jumped')}
+    ${names.join('')}<circle class="map-s" id="mapSel" r="9"/></svg>`;
+  $('mapNote').innerHTML = `<span>Higher: likelier to rise 25% in a year. Outlined: on your watchlist.<span class="if-open"> ${list.length} old holos${raw ? ' at near mint prices' : ''}${over ? `, ${over} more over your ${fmtShort(cap)} limit` : ''}.</span></span>`;
+  const why = q => raw ? (q.y1 == null ? '' : `${_signPct(q.y1)} in a year`) : q.cheap == null ? '' : `${Math.round(Math.abs(1 - Math.exp(-q.cheap)) * 100)}% ${q.cheap > 0 ? 'cheap' : 'dear'} for its grades`;
+  // The card picked on the graph has its own row above, so the list leaves it out.
+  _mapList = () => { listEl.innerHTML = `<h2 class="wl-h">Most likely to jump</h2>` + _fitList(best.slice(0, 40).filter(d => _mapId(d.q) !== _mapSel).map(({ q }) => _mapRow(q, why(q))), H + 300, 1); };
+  _mapPick();
+}
+let _mapList = () => {};
+const _mapId = q => `${q.card.i}|${q.print}`;
+const _mapRow = (q, why) => _finderRow(q.card, { grade: q.key, print: q.print, why, conf: q.c, gbp: q.pay, cap: gradeLabel(q.key), tight: true, tab: 'strategy', col: _pc(q.c.jump * 100), colCap: 'to jump' });
+function _mapPick(id) {
+  if (id) _mapSel = id;
+  const d = _mapDots.find(x => _mapId(x.q) === _mapSel), s = $('mapSel');
+  if (!d || !s) return;
+  s.setAttribute('cx', d.x); s.setAttribute('cy', d.y);
+  $('mapPick').innerHTML = _mapRow(d.q, `${_signPct(d.q.key === 'raw' ? d.q.y5 : d.q.y1)} ${d.q.key === 'raw' ? 'since March 2024' : 'in a year'}`);
+  _mapList();
+}
+function setupVintageMap() {
+  const host = $('vintageMap');
+  if (!host) return;
+  // The nearest dot answers, so a fingertip does not have to land on 8 pixels.
+  const near = e => {
+    const r = host.querySelector('svg')?.getBoundingClientRect();
+    if (!r) return null;
+    const x = e.clientX - r.left, y = e.clientY - r.top, d = _mapDots.reduce((a, b) => !a || Math.hypot(b.x - x, b.y - y) < Math.hypot(a.x - x, a.y - y) ? b : a, null);
+    return d && Math.hypot(d.x - x, d.y - y) < 44 ? _mapId(d.q) : null;
+  };
+  host.addEventListener('click', e => { const id = near(e); if (id) _mapPick(id); });
+  host.addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') return; const id = near(e); if (id && id !== _mapSel) _mapPick(id); });
+  host.addEventListener('keydown', e => {
+    const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
+    if (e.key === 'Enter') { $('mapPick').querySelector('.wl-row')?.click(); return; }
+    if (!step) return;
+    e.preventDefault();
+    const by = [..._mapDots].sort((a, b) => a.x - b.x), i = by.findIndex(d => _mapId(d.q) === _mapSel);
+    _mapPick(_mapId(by[(i + step + by.length) % by.length].q));
+  });
+  $('mapGrades')?.addEventListener('click', e => { const b = e.target.closest('[data-map]'); if (b) { _mapKey = b.dataset.map; _mapSel = null; renderVintageMap(); } });
+}
+
+const _MEDAL = { gold: 'Best grade', silver: 'Step up', bronze: 'Cheapest<span class="if-open"> way in</span>' };
 
 let _routesAll = false;     // Strategy table: every grade, or the ones that matter
 function renderCardLadder(card) {
@@ -7874,25 +8226,25 @@ function renderCardLadder(card) {
   const rank = s => s.key === 'raw' ? 0 : s.key === 'gamble' ? 0.5 : 11 - s.grade + 1;
   const sorted = [...rows].sort((a, b) => rank(a) - rank(b));
   // The rows the decision refers to come first, then raw, then the top grades,
-  // until the screen is full: about six on an opened Duo, five closed, all of them on a big screen.
+  // until the screen is full: three or four on a Duo, all of them on a big screen.
   const max = window.innerWidth >= 821 ? Math.max(6, Math.floor((window.innerHeight - 330) / 32))
-    : _isOpenWidth() ? Math.max(4, Math.floor((window.innerHeight - _barsHeight() - 643) / 28))
-    : 4 + Math.max(0, Math.floor((28 - _barsHeight()) / 30));
+    : _isOpenWidth() ? Math.max(3, Math.floor((window.innerHeight - _barsHeight() - 634) / 28))
+    : 3 + Math.max(0, Math.floor((window.innerHeight - _barsHeight() - 620) / 33));
   const weight = s => s.key === key ? 0 : medalOf(s.key) ? 1 : w && (w.grade || 'raw') === s.key ? 1 : s.key === 'raw' ? 2
     : s.key === 'gamble' ? 5 : (s.estimated ? 30 : 3) + (10 - s.grade) / 10;
   const all = _ladderAll || sorted.length <= max + 1;
   const keep = new Set((all ? sorted : [...sorted].sort((a, b) => weight(a) - weight(b)).slice(0, max)).map(s => s.key));
   const more = sorted.length > max + 1
     ? ` <button class="wl-link ladder-all" type="button" data-ladder-all>${_ladderAll ? 'Fewer' : `All ${sorted.length}`}</button>` : '';
-  host.innerHTML = `<table class="ladder"><thead><tr><th>Grade${more}</th><th>Price</th><th class="if-open">Pay up to</th><th class="ladder-odds">Up in a year</th><th class="if-open ladder-x">In 5 years</th><th class="if-open">Return</th></tr></thead><tbody>${sorted.filter(s => keep.has(s.key)).map(s => {
+  host.innerHTML = `<table class="ladder"><thead><tr><th>Grade${more}</th><th>Price</th><th class="if-open">Pay up to</th><th class="ladder-odds">Score</th><th class="if-open ladder-x">In 5 years</th><th class="if-open">Return</th></tr></thead><tbody>${sorted.filter(s => keep.has(s.key)).map(s => {
     const m = medalOf(s.key);
     const pick = _isPlainGrade(s.key);
     const roi = Math.round(s.roi);
     return `<tr class="${[s.key === key ? 'is-sel' : '', s.estimated ? 'is-est' : ''].filter(Boolean).join(' ')}"${pick ? ` data-cv-grade="${s.key}" tabindex="0"` : ''}>
       <td><span class="ladder-g">${gradeLabel(s.key)}</span>${m ? `<span class="medal medal-${m}">${m === 'silver' && rs.medals.gold && s.today < rs.medals.gold.today ? 'Alternative' : _MEDAL[m]}</span>` : ''}${w && (w.grade || 'raw') === s.key ? '<span class="ladder-w" title="The grade you are watching">watching</span>' : ''}</td>
       <td>${s.estimated ? '~' : ''}${fmtShort(s.today * fx)}</td>
-      <td class="if-open">${s.estimated ? '<span class="wl-none">no sales</span>' : fmtShort(s.buyAllInGBP > 0 ? s.buyAllInGBP : s.today * fx)}</td>
-      <td class="ladder-odds">${_oddsShort(s.key === 'gamble' ? gradedRawOdds(card, rs.strategies, rs.variant) : (strategyOdds(card, s, rs.variant) || {}).p)}</td>
+      <td class="if-open">${s.estimated ? '<span class="wl-none">no sales</span>' : s.payUpToGBP > 0 ? fmtShort(s.payUpToGBP) : '—'}</td>
+      <td class="ladder-odds">${_confNum(s.key === 'gamble' ? gradedRawConf(card, rs.strategies, rs.variant) : (stratConf(card, s, rs.variant) || {}).score)}</td>
       <td class="if-open ladder-x">${s.yr5 > 0 ? fmtShort(s.yr5 * fx) : '—'}</td>
       <td class="if-open ${s.estimated ? '' : roi > 0 ? 'is-up' : roi < 0 ? 'is-down' : ''}">${s.estimated ? '—' : _signPct(Math.min(999, roi))}</td></tr>`;
   }).join('')}</tbody></table>`;
@@ -7916,10 +8268,14 @@ function closeCardView() {
 
 function setupCardView() {
   $('oddsBlock')?.addEventListener('input', e => { if (e.target.id === 'puntPay') _puntSet(parseFloat(e.target.value), true); });
-  $('oddsBlock')?.addEventListener('click', e => { const b = e.target.closest('[data-punt]'); if (b) _puntSet(+b.dataset.punt); });
+  $('oddsBlock')?.addEventListener('click', e => {
+    const b = e.target.closest('[data-punt]'), st = e.target.closest('[data-bet-step]');
+    if (b) _puntSet(+b.dataset.punt); else if (st) _betStep(+st.dataset.betStep);
+  });
+  $('oddsBlock')?.addEventListener('change', e => { if (e.target.id === 'betVs') { _betVs = e.target.value || null; if (selectedCard) renderCardDecision(selectedCard); } });
   const page = document.getElementById('pagePredict');
   page?.addEventListener('click', e => {
-    if (e.target.closest('[data-odds-more]')) { _predictTabActivate('strategy'); $('oddsBlock')?.scrollIntoView({ block: 'center' }); return; }
+    if (e.target.closest('[data-odds-more]')) { _predictTabActivate('strategy'); $('oddsBlock')?.scrollIntoView({ block: 'nearest' }); return; }
     if (e.target.closest('[data-ladder-all]')) { _ladderAll = !_ladderAll; if (selectedCard) renderCardLadder(selectedCard); return; }
     const g = e.target.closest('[data-cv-grade]');
     if (g) _pickLadderGrade(g.dataset.cvGrade);
@@ -7927,6 +8283,7 @@ function setupCardView() {
   page?.addEventListener('keydown', e => {
     if (e.key === 'Enter' && e.target.matches?.('tr[data-cv-grade]')) _pickLadderGrade(e.target.dataset.cvGrade);
     if (e.key === 'Enter' && e.target.id === 'cvTarget') e.target.blur();
+    if (e.key === 'Enter' && e.target.matches?.('.cv-verdict[data-odds-more]')) e.target.click();
   });
   page?.addEventListener('change', e => {
     if (e.target.id !== 'cvTarget' || !selectedCard) return;
@@ -9453,7 +9810,7 @@ function setCollectrId(cardId, productId) {
 // Parsed once and held in memory. getCollectrData sits under getCurrentPrice,
 // which runs inside render loops, so re-reading and re-parsing localStorage per
 // call cost 0.5ms a time — a few hundred calls a render.
-let _collectrMemo = null;
+let _collectrMemo = null, _collectrRev = 0;   // the count moves when a price lands
 function _collectrCache() {
   if (_collectrMemo) return _collectrMemo;
   try { _collectrMemo = JSON.parse(localStorage.getItem(COLLECTR_DATA_KEY) || '{}'); }
@@ -9461,7 +9818,7 @@ function _collectrCache() {
   return _collectrMemo;
 }
 function _collectrCacheWrite(cache) {
-  _collectrMemo = cache;
+  _collectrMemo = cache; _collectrRev++;
   try { localStorage.setItem(COLLECTR_DATA_KEY, JSON.stringify(cache)); }
   catch { /* over quota — the in-memory copy still serves this session */ }
 }
@@ -9814,7 +10171,7 @@ function renderPriceHistory(card) {
   const mode = both ? 'both' : (_phMode === 'graded' && hasGraded) || !hasRaw ? 'graded' : 'raw';
   const full = host.clientWidth || (host.parentElement ? host.parentElement.clientWidth : 0) || 340;
   const width = Math.max(200, Math.floor(mode === 'both' ? (full - 16) / 2 : full));
-  const height = full > 700 ? 200 : both ? 79 : 44;
+  const height = full > 700 ? 200 : both ? 71 : 36;
   const tabs = `<span class="ph-ranges">${Object.keys(PH_RANGES).map(r =>
     `<button type="button" class="ph-range${r === _phRange ? ' is-on' : ''}" data-ph-range="${r}" aria-pressed="${r === _phRange}">${r}</button>`).join('')}</span>`;
   const swap = !both && hasRaw && hasGraded
@@ -9855,9 +10212,10 @@ function ensureCollectrData(card) {
         try {
           const _cr = collectrImgFor(card.i);
           if (_cr) {
-            for (const id of ['cardImage', 'cardImageJp']) {
-              const el = document.getElementById(id);
-              if (!el) continue;
+            // Only this card's own picture. The other one is hidden on purpose, and
+            // filling it in showed two copies of the card, one above the other.
+            const el = document.getElementById(card.lang === 'JP' ? 'cardImageJp' : 'cardImage');
+            if (el) {
               // Replace outright when what is on screen is the card-back
               // placeholder or a failed load; otherwise arm it as the fallback.
               const showingPlaceholder = !el.src || el.src.startsWith('data:image/svg+xml');
@@ -12422,7 +12780,7 @@ function _collectrGradeUSD(card, g, variant) {
 // Odds: will it be worth more in a year, and does grading a raw copy pay
 // =============================================================
 //
-// Measured, not modelled. ODDS_BY_YEAR is what happened to 41 WOTC-era cards
+// Measured, not modelled. Pickups.BY_YEAR is what happened to 41 WOTC-era cards
 // over the year after each purchase month, December 2020 to December 2026:
 // [middle result, spread] as logs, one pair per year of purchase. The odds are
 // the plain average of the five years. Checked on cards left out of the fit:
@@ -12432,7 +12790,6 @@ function _collectrGradeUSD(card, g, variant) {
 // or 2022 were up a year on, 97% of those bought in 2025. Nothing tried could
 // tell a good year from a bad one in advance, so both ends are always shown
 // beside the average. Do not replace the average with "this year looks good".
-const ODDS_FIRST_YEAR = Pickups.FIRST_YEAR, ODDS_BY_YEAR = Pickups.BY_YEAR;   // pickups.js: the worker's alerts use them too
 // From 22,241 one-year holds of raw cards of every era, 2024 to 2026, each
 // against the typical card bought the same day.
 const ODDS_MODERN_SPREAD = 0.40;
@@ -12446,7 +12803,6 @@ const ODDS_DIP = {
   ten:   [1, 0.47, 0.37, 0.30, 0.24, 0.16],
   fresh: [1, 0.75, 0.68, 0.59, 0.53, 0.38],                                     // sets under six months old
 };
-const _oddsGroup = Pickups.groupOf, _phi = Pickups.phi;
 
 // Null when the set has no known date. getSetAgeMonths answers 12 there, which
 // would mark down every undated card as a new release.
@@ -12474,38 +12830,12 @@ function _oddsFactors(card, key, print) {
   return { shift, age, young: !!young, spike, old: _prefersSlab(card) };
 }
 
-// Chance this grade is worth more than `pay` a year after buying. `market` is
-// what it sells for today without postage, so paying under it raises the odds
-// and postage on a cheap card lowers them.
-function priceOdds(card, key, { market, pay, print } = {}) {
-  if (!card || !_isPlainGrade(key) || !(market > 0) || !(pay > 0)) return null;
-  const f = _oddsFactors(card, key, print), rows = ODDS_BY_YEAR[_oddsGroup(key)];
-  const at = need => rows.map(([m, sd]) => _phi((m + f.shift - need) / (f.old ? sd : Math.max(sd, ODDS_MODERN_SPREAD))));
-  const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
-  const need = Math.log(pay / market), each = at(need);
-  const lo = Math.min(...each), hi = Math.max(...each);
-  return { ...f, p: avg(each), net: avg(at(need - Math.log(1 - BUY_SELL_FRICTION))),
-    lo, loYear: ODDS_FIRST_YEAR + each.indexOf(lo), hi, hiYear: ODDS_FIRST_YEAR + each.indexOf(hi) };
-}
-
-// The same, for a price that already has postage on it.
+// The going rate: a slab price here already has its postage on it.
 const _lessPostage = (key, gbp) => gbp - (key === 'raw' ? UK_RAW_SHIPPING_GBP : estimateUkSlabShipping(gbp));
-function strategyOdds(card, s, print) {
-  if (!s || s.na || s.estimated || !(s.today > 0)) return null;
-  const t = s.today * usdToGbp(1), post = s.key === 'raw' ? UK_RAW_SHIPPING_GBP : estimateUkSlabShipping(t);
-  // A price you typed in is the card alone; every other one has postage on it.
-  return priceOdds(card, s.key, { market: s.overridden ? t : t - post, pay: s.overridden ? t + post : t, print });
-}
-function gradeOddsNow(card, key, print) {
-  const p = gradePriceGBP(card, key, print);
-  if (!(p.gbp > 0) || p.est) return null;
-  const pay = key === 'raw' ? p.gbp + UK_RAW_SHIPPING_GBP : p.gbp;
-  return priceOdds(card, key, { market: _lessPostage(key, pay), pay, print });
-}
 
-// The same question for a raw copy sent to PSA: each grade it could come back
-// as, times the chance that grade is worth more than the whole outlay in a year.
-function gradedRawOdds(card, strategies, print) {
+// The score for a raw copy sent to PSA: each grade it could come back
+// as, times the chance that grade makes money on the whole outlay in a year.
+function gradedRawConf(card, strategies, print) {
   const gamble = strategies.find(x => x.key === 'gamble'), raw = strategies.find(x => x.key === 'raw');
   if (!gamble || !raw) return null;
   const odds = gamble.odds || gradingOdds(card, print), fx = usdToGbp(1);
@@ -12514,10 +12844,11 @@ function gradedRawOdds(card, strategies, print) {
   let p = 0;
   for (let g = 1; g <= 10; g++) {
     const x = strategies.find(y => y.key === 'psa' + g), k = g < 7 && !odds.n ? raw : x && x.today > 0 ? x : raw;
-    const o = priceOdds(card, k.key, { market: _lessPostage(k.key, k.today * fx), pay, print });
-    if (o) p += odds.p[g] * o.p;
+    const f = _oddsFactors(card, k.key, print);
+    const o = Pickups.punt({ key: k.key, market: _lessPostage(k.key, k.today * fx), pay, shift: f.shift, minSd: f.old ? 0 : ODDS_MODERN_SPREAD });
+    if (o) p += odds.p[g] * o.win;
   }
-  return p;
+  return Math.max(1, Math.min(99, Math.round(p * 100)));
 }
 
 // Chance the price touches `target` in the next six months.
@@ -12525,7 +12856,7 @@ function dipOdds(card, key, market, target) {
   if (!(market > 0) || !(target > 0)) return null;
   const d = 1 - target / market, age = _setAgeYears(card);
   if (d <= 0) return 1;
-  const row = ODDS_DIP[age != null && age < 0.5 ? 'fresh' : _oddsGroup(key)];
+  const row = ODDS_DIP[age != null && age < 0.5 ? 'fresh' : Pickups.groupOf(key)];
   const i = ODDS_DIP_AT.findIndex(x => x >= d);
   if (i < 0) return row[row.length - 1] * ODDS_DIP_AT[ODDS_DIP_AT.length - 1] / d;
   const a = ODDS_DIP_AT[i - 1], b = ODDS_DIP_AT[i];
@@ -12534,7 +12865,7 @@ function dipOdds(card, key, market, target) {
 
 // To the nearest five: the evidence does not separate 61% from 63%.
 const oddsText = p => p == null ? '—' : p < 0.05 ? 'under 5%' : p > 0.95 ? 'over 95%' : `${Math.round(p * 20) * 5}%`;
-const _oddsShort = p => p == null ? '—' : p < 0.05 ? '<5%' : p > 0.95 ? '>95%' : `${Math.round(p * 20) * 5}%`;
+
 
 // ---- What a raw copy comes back as ----
 // PSA's own counts for this print. What you typed in wins; the page we read
@@ -12661,8 +12992,9 @@ function gradeLadderUSD(card, psa10USD, variant) {
   for (let g = 1; g <= 10; g++) {
     const own = ovr['psa' + g] > 0 ? ovr['psa' + g] / fx : 0;
     const cr = own ? 0 : _collectrGradeUSD(card, g, print);
-    sold[g] = own || cr || _liveGradeUSD(lp, g);
-    out[g] = { usd: sold[g], src: own ? 'yours' : cr ? 'collectr' : 'live', estimated: !(sold[g] > 0) };
+    const live = own || cr ? 0 : _liveGradeUSD(lp, g), study = own || cr || live ? 0 : _studyGradeUSD(card, g, print);
+    sold[g] = own || cr || live || study;
+    out[g] = { usd: sold[g], src: own ? 'yours' : cr ? 'collectr' : study ? 'study' : 'live', estimated: !(sold[g] > 0) };
   }
   for (let g = 1; g <= 10; g++) if (out[g].estimated) out[g] = { usd: _estimateRung(card, sold, g, psa10USD), src: 'estimate', estimated: true };
   return out;
@@ -13193,9 +13525,9 @@ function ebayMaxBuyFor(card, gradeKey) {
   // row above it does — including the selected print.
   if (_renderedStrategies && _renderedStrategies.cardId === card.i) {
     const s = _renderedStrategies.strategies.find(
-      x => x.key === key && !x.na && !x.estimated && x.buyAllInGBP > 0);
+      x => x.key === key && !x.na && !x.estimated && x.today > 0);
     if (s) {
-      return { todayGBP: s.today * fx, maxBuyGBP: s.buyAllInGBP, roi: s.roi, key,
+      return { todayGBP: s.today * fx, maxBuyGBP: s.payUpToGBP || 0, roi: s.roi, key,
                print: _renderedStrategies.variant };
     }
   }
@@ -13208,9 +13540,7 @@ function ebayMaxBuyFor(card, gradeKey) {
   const s = hc.strategies.find(x => x.key === key && !x.na && !x.estimated && x.today > 0);
   if (!s) return null;
   const todayGBP = s.today * fx;
-  const ship = key === 'raw' ? UK_RAW_SHIPPING_GBP : estimateUkSlabShipping(todayGBP);
-  const maxBuyGBP = (typeof ebayCheckoutMax === 'function')
-    ? ebayCheckoutMax(todayGBP, ship) : todayGBP + ship;
+  const maxBuyGBP = greenPrice(card, key, 'unlimited', _lessPostage(key, todayGBP)) || 0;
   return { todayGBP, maxBuyGBP, roi: s.roi, key, print: 'unlimited', fallback: true };
 }
 
@@ -13250,18 +13580,13 @@ function ebayDealVerdict(card, listing) {
     const room = mb.maxBuyGBP - (shipGbp || 0);
     maxBidGbp = Math.max(0, room / (1 + ((typeof ebayBuyerFee === 'function' && room > 0) ? ebayBuyerFee(room) / room : 0)));
   }
-  let odds = null;
-  try {
-    odds = priceOdds(card, gradeKey, { market: _lessPostage(gradeKey, mb.todayGBP), pay: allInGbp, print: mb.print });
-  } catch {}
-  const verdict = deltaPct <= -15 ? 'strong'
-                : deltaPct <= -2  ? 'good'
-                : deltaPct <= 8   ? 'fair'
-                :                   'over';
+  const conf = confFor(card, gradeKey, mb.print, { market: _lessPostage(gradeKey, mb.todayGBP), pay: allInGbp });
+  const verdict = !conf || conf.band === 'red' ? 'over' : conf.band === 'blue' ? 'strong' : conf.band === 'green' ? 'good'
+                : deltaPct <= 8 ? 'fair' : 'over';
   return {
     gradeKey, askGbp, shipGbp: shipGbp || 0, feeGbp, allInGbp,
     maxBuyGBP: mb.maxBuyGBP, todayGBP: mb.todayGBP, roi: mb.roi,
-    print: mb.print, priceFallback: !!mb.fallback, odds,
+    print: mb.print, priceFallback: !!mb.fallback, conf,
     deltaPct, verdict, maxBidGbp, unpriceable: false,
   };
 }
@@ -13316,7 +13641,7 @@ function _ebwVerdictHtml(v, listing) {
        </div>` : '';
   return `
     <div class="ebw-verdict ${m.cls}">
-      <span class="ebw-v-tag">${m.label}</span>
+      ${ringHtml(v.conf, 34)}<span class="ebw-v-tag">${m.label}</span>
       <span class="ebw-v-delta">${sign}${v.deltaPct.toFixed(0)}% vs max buy</span>
       <span class="ebw-v-grade">${gradeLbl}</span>
       ${listing.is_auction ? `<span class="ebw-v-auction">Auction${tl ? ' · ' + tl.text : ''}${listing.bid_count != null ? ` · ${listing.bid_count} bid${listing.bid_count === 1 ? '' : 's'}` : ''}</span>` : '<span class="ebw-v-bin">Buy it now</span>'}
@@ -13328,7 +13653,6 @@ function _ebwVerdictHtml(v, listing) {
       = <strong>${fmtGBPDirect(v.allInGbp)}</strong> all-in
       · ceiling ${fmtGBPDirect(v.maxBuyGBP)}${
         v.print && v.print !== 'unlimited' ? ` (${v.print === '1sted' ? '1st Edition' : 'Shadowless'})` : ''}
-      ${v.odds ? `<br><strong>${oddsText(v.odds.p)}</strong> chance it is worth more than that in a year` : ''}
     </div>
     ${bid}
     ${listing.variation_note ? `<div class="ebw-note">${esc(listing.variation_note)}</div>` : ''}`;
@@ -16386,7 +16710,10 @@ function renderHoldStrategy(card) {
       const _crHasPrint =
            (typeof _collectrGradeUSD === 'function' && _collectrGradeUSD(card, 10, _holdStratVariant) > 0)
         || (typeof collectrRawUSD    === 'function' && collectrRawUSD(card, _holdStratVariant)    > 0);
-      if (!_crHasPrint) _holdStratVariant = 'unlimited'; // no source can price this print
+      // The comparison file has some 1st Edition ladders nobody else could give.
+      const _own10 = _studyGradeUSD(card, 10, _holdStratVariant), _ownRaw = _studyGradeUSD(card, 'raw', _holdStratVariant);
+      if (_own10 > 0) { psa10Price = _own10; if (_ownRaw > 0) rawUSD = _ownRaw; }
+      if (!_crHasPrint && !(_own10 > 0)) _holdStratVariant = 'unlimited'; // no source can price this print
     }
   }
 
@@ -16746,6 +17073,8 @@ function renderHoldStrategy(card) {
     variant: (typeof _activePrintVariant !== 'undefined') ? _activePrintVariant : 'unlimited',
     strategies,
   };
+  // The most to pay is where the score stops being green, on every screen.
+  for (const s of strategies) { const at = _stratAt(s); s.payUpToGBP = at ? greenPrice(card, s.key, _renderedStrategies.variant || 'unlimited', at.market) : null; }
   try { renderEbayWatch(); } catch {}
 
   // When an acquisition cost is recorded but no manual override is set, surface
@@ -17187,7 +17516,7 @@ function renderHoldStrategy(card) {
     const roi = Math.round(s.roi), profit = s.profit * fx;
     return `<tr class="${m === 'gold' ? 'is-sel' : ''}"><td><span class="ladder-g">${_routeName(s)}</span>${tags}</td>
       <td>${fmtShort(gbp)}</td>
-      <td class="if-open">${fmtShort(s.buyAllInGBP > 0 ? s.buyAllInGBP : gbp)}</td>
+      <td class="if-open">${s.payUpToGBP > 0 ? fmtShort(s.payUpToGBP) : '—'}</td>
       <td class="if-open rt-risk-${s.risk}">${s.risk === 'low' ? 'Low' : s.risk === 'med' ? 'Medium' : 'High'}</td>
       <td class="if-open ladder-x">${_signedGBP(profit)}</td>
       <td class="${roi > 0 ? 'is-up' : roi < 0 ? 'is-down' : ''}">${_signPct(Math.min(999, roi))}</td></tr>`;
@@ -18684,6 +19013,9 @@ function getPsa10Anchor(card, opts) {
   // Live cache for non-selected card
   const cached = (typeof getCachedPrice === 'function') ? getCachedPrice(card.i) : null;
   if (cached && cached.pcPsa10 > 0) return { usd: cached.pcPsa10, source: 'live' };
+  // Last month's sales from the comparison file, for the 41 cards in it
+  const own10 = _studyGradeUSD(card, 10, (typeof _marketPCVariant !== 'undefined' && _marketPCVariant) || 'unlimited');
+  if (own10 > 0) return { usd: own10, source: 'tracked' };
   // Fall back to static database value
   if (card.p10 && card.p10 > 0) return { usd: card.p10, source: 'tracked' };
   // Estimate from raw × rarity multiplier
@@ -19069,13 +19401,11 @@ function aiBuildContext() {
         psa10_source: anchor.source,
         psa10_gem_rate_pct: c.g ? +(c.g * 100).toFixed(1) : null,
         // Same figures the card page shows, so an answer never contradicts it.
-        one_year_odds_pct: Object.fromEntries(((_cardStrategies(c) || {}).strategies || [])
-          .map(x => [x.key, strategyOdds(c, x, _activePrintVariant)]).filter(x => x[1]).map(([k, o]) => [k, Math.round(o.p * 20) * 5])),
+        confidence_out_of_100: Object.fromEntries(((_cardStrategies(c) || {}).strategies || [])
+          .map(x => [x.key, stratConf(c, x, _activePrintVariant || 'unlimited')]).filter(x => x[1]).map(([k, o]) => [k, o.score])),
         slab_or_raw: _cardStrategies(c) ? (t => t && `${t.head} ${t.long}`)(slabOrRawText(c, _cardStrategies(c).strategies, _activePrintVariant)) : null,
         investment_stars: starResult?.stars ?? null,
         investment_stars_hint: starResult?.hint ?? null,
-        signal: sig?.signal || null,
-        signal_score: sig?.score != null ? +sig.score.toFixed(1) : null,
         signal_reasons: sig?.reasons || [],
         desirability: +des.total.toFixed(1),
         in_portfolio: portfolio.some(p => p.id === c.i),
@@ -23852,6 +24182,7 @@ function _bdgBuys() {
     return `<div class="wl-row idea-row${inBudget ? '' : ' is-later'}" data-id="${id}" data-grade="${esc(r.grade)}" role="link" tabindex="0">${_thumb(r.card, r.w.img)}
       <div class="wl-main"><div class="wl-name">${esc(r.card.n)}${_langTag(r.card)}</div>
         <div class="wl-sub"><span class="wl-why">${esc(ai?.reason || (r.state === 'watch' && r.why === 'No target set' ? 'No target set' : r.why))}</span></div></div>
+      <div class="wl-col wl-score">${ringHtml(r.listing ? r.listing.v.conf : confFor(r.card, r.grade, r.print), 34)}</div>
       <div class="wl-col wl-now"><b>${r.est ? '~' : ''}${fmtShort(r.price)}</b><span>${_printTag(r.print)}${gradeLabel(r.grade)}</span></div>
       ${inBudget || held[r.card.i] ? `<button type="button" class="wl-link bdg-skip" data-bdg-hold="${id}">${held[r.card.i] ? 'Undo' : 'Skip'}</button>` : '<span class="bdg-skip"></span>'}
     </div>`;
@@ -23863,10 +24194,26 @@ function _bdgBuys() {
     btn.disabled = _aiaRankingLoading;
     btn.textContent = _aiaRankingLoading ? 'Ranking…' : _aiaRanking ? 'Rank again' : 'Rank with AI';
   }
-  const list = [...fits.map(r => row(r, true)), ...rest.map(r => row(r, false))];
+  // Skipped cards lead the list: at the end, Show more would hide their Undo.
+  const skipped = rest.filter(r => held[r.card.i]);
+  const list = [...skipped.map(r => row(r, false)), ...fits.map(r => row(r, true)), ...rest.filter(r => !held[r.card.i]).map(r => row(r, false))];
+  const hedge = _bdgHedge(fits);
   host.innerHTML = (_aiaRankingError ? `<p class="list-note is-warn">${esc(_aiaRankingError)}</p>` : '')
     + (!cards.length ? '<p class="cv-none">Watch a card and it shows up here when the money stretches to it.</p>'
-      : (!fits.length && money != null ? `<p class="list-note">Nothing on your watchlist fits in ${_gbp0(money)}.</p>` : '') + _fitList(list, 342 + 42 * document.querySelectorAll('#pageBudget tbody tr').length, 3));
+      : (!fits.length && money != null ? `<p class="list-note">Nothing on your watchlist fits in ${_gbp0(money)}.</p>` : '') + hedge + _fitList(list, 342 + (hedge ? 40 : 0) + 42 * document.querySelectorAll('#pageBudget tbody tr').length, 2));
+}
+
+// The month's picks as one bet, and what would make it safer. Never says that
+// owning more old cards spreads the risk: they rise and fall together.
+function _bdgHedge(fits) {
+  const bets = fits.map(r => {
+    if (r.est || !_isPlainGrade(r.grade) || !(r.price > 0)) return null;
+    const pay = r.grade === 'raw' ? r.price + UK_RAW_SHIPPING_GBP : r.price, market = _lessPostage(r.grade, pay), c = confFor(r.card, r.grade, r.print);
+    return c && { key: r.grade, market, pay, shift: c.shift, minSd: _prefersSlab(r.card) ? 0 : ODDS_MODERN_SPREAD };
+  }).filter(Boolean), t = Pickups.together(bets);
+  if (!t) return '';
+  const lead = `${bets.length > 1 ? `Bought together, these ${bets.length} made` : 'This one made'} money ${Math.round(t.win * 100)}% of the time.${t.worst10 < 0 ? ` One time in ten they lost ${_whole(-t.worst10 * t.paid)} or more.` : ''}`;
+  return `<p class="list-note bdg-hedge"><span>${bets.length > 1 ? lead : lead.replace('they lost', 'it lost')} ${bets.length > 1 ? 'Old cards fall together, so waiting for a lower price or spacing them out cuts that more than another card does.' : 'Waiting for a lower price cuts that more than adding a second card does.'}</span></p>`;
 }
 
 function setupBudgetPage() {
@@ -24789,13 +25136,14 @@ function _soHideSubFilter() {
 }
 
 // One row for every finder list: the card, why it is here, one figure, the price.
-function _finderRow(card, { grade, why, col, colCap, cls = '', gbp, cap, tight = false }) {
+function _finderRow(card, { grade, print, tab, why, conf, col, colCap, cls = '', gbp, cap, tight = false }) {
   const on = !!wlEntry(card.i);
-  return `<div class="wl-row idea-row" data-id="${esc(card.i)}"${grade ? ` data-grade="${esc(grade)}"` : ''} role="link" tabindex="0">
+  return `<div class="wl-row idea-row" data-id="${esc(card.i)}"${grade ? ` data-grade="${esc(grade)}"` : ''}${print ? ` data-print="${esc(print)}"` : ''}${tab ? ` data-tab="${tab}"` : ''} role="link" tabindex="0">
     ${_thumb(card)}
-    <div class="wl-main"><div class="wl-name">${esc(card.n)}${_langTag(card)}</div>
+    <div class="wl-main"><div class="wl-name">${print ? _printTag(print) : ''}${esc(card.n)}${_langTag(card)}</div>
       <div class="wl-sub"><span class="wl-why">${esc(why)}</span><span class="wl-set${tight ? ' if-open' : ''}">${esc([card.s, card.cn ? '#' + card.cn : ''].filter(Boolean).join(' '))}</span></div></div>
-    <div class="wl-col wl-fig"><b class="${cls}">${col}</b><span>${colCap}</span></div>
+    ${col != null ? `<div class="wl-col wl-fig${conf ? ' if-open' : ''}"><b class="${cls}">${col}</b><span>${colCap}</span></div>` : ''}
+    ${conf ? `<div class="wl-col wl-score">${ringHtml(conf, 36)}</div>` : ''}
     <div class="wl-col wl-now"><b>${fmtShort(gbp)}</b><span>${cap}</span></div>
     <button class="wl-eye if-open${on ? ' is-on' : ''}" type="button" data-watch="${esc(card.i)}" aria-pressed="${on}" aria-label="Watch ${esc(card.n)}">${_ICON_EYE}</button>
   </div>`;

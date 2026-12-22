@@ -113,22 +113,153 @@ function punt({ key, market, pay, shift = 0, minSd = 0, pot = 0, fee = SELL_FEE 
   };
 }
 
-// The verdict in two words. `solid` still pays with the best year taken out.
-function puntCall(p) {
-  if (!p) return null;
-  if (p.evNoBest >= 0.05) return { key: 'solid', label: 'Good bet' };
-  if (p.ev >= 0.05) return { key: 'boom', label: 'Needs a boom' };
-  return { key: 'no', label: 'No bet' };
+// =============================================================
+// What other cards say about this one
+// =============================================================
+// Three things about a card separated the winners from the losers, on cards left
+// out of the fit. Everything else tried (recent form, price swings, copies
+// graded, how often it sells, how far below its high) did not, so those are
+// shown on the page and never counted here.
+//
+//   cheap  Slabs. Dear or cheap against its own other grades, by the gaps that
+//          are normal on other cards. PSA 10s in the cheap third rose 25% or
+//          more within a year 46% of the time, the dear third 26%; cheap beat
+//          dear in all five years. Prices three months old gave the same answer,
+//          so it is not a wobble in one reading.
+//   room   Raw only. How far it lags the past year's rise of other old holos.
+//          The third that had risen least jumped 25% within six months 48% of
+//          the time, the third that had risen most 22% (393 cards, 2025-26).
+//          An earlier, smaller set showed almost none of it, so it counts half.
+//   fame   How collected the Pokemon is, 1 to 1.6. Better in 4 years of 5 at
+//          every grade. Counts half, because today's favourites were picked
+//          knowing which ones rose.
+const WEIGH = {
+  raw: { cheap: 0,   room: 0.15, fame: 0.10 },
+  mid: { cheap: 0.1, room: 0,    fame: 0.20 },
+  ten: { cheap: 0.3, room: 0,    fame: 0.20 },
+};
+const FAME_MID = 0.112;                    // log of the middle card's 1.12
+const FAR = 0.7;                           // past double or half, a gap is more likely a bad price
+const _in = x => Math.max(-FAR, Math.min(FAR, x));
+
+// Normal price of one PSA grade as a multiple of another: the middle card of 41
+// old holos, December 2026. LADDER.psa9.psa8 is 1.97, so a PSA 9 is about twice a
+// PSA 8. Raw is left out: sources disagree on what condition a raw price is for.
+const LADDER = {
+  psa7:  { psa8: 0.628, psa9: 0.319, psa10: 0.032 },
+  psa8:  { psa7: 1.59, psa9: 0.508, psa10: 0.050 },
+  psa9:  { psa7: 3.13, psa8: 1.97, psa10: 0.092 },
+  psa10: { psa7: 31.7, psa8: 20.0, psa9: 10.8 },
+};
+// Log of what this grade "should" cost over what it does: above 0 is cheap.
+// Null with fewer than two other real prices to go by.
+function cheapness(prices, key, ladder = LADDER) {
+  const now = prices && prices[key], row = ladder[key];
+  if (!(now > 0) || !row) return null;
+  const q = Object.keys(row).filter(k => prices[k] > 0).map(k => Math.log(prices[k] * row[k] / now)).sort((a, b) => a - b);
+  if (q.length < 2) return null;
+  return q.length % 2 ? q[q.length >> 1] : (q[q.length / 2 - 1] + q[q.length / 2]) / 2;
+}
+// Each signal as the move it adds to the year ahead, in logs.
+function signals({ key, cheap, room, fame }) {
+  const w = WEIGH[groupOf(key)];
+  return {
+    cheap: cheap == null ? 0 : w.cheap * _in(cheap),
+    room: room == null ? 0 : w.room * _in(room),
+    fame: fame > 0 ? w.fame * (Math.log(fame) - FAME_MID) : 0,
+  };
 }
 
-// Fair odds the way a bookmaker chalks them: 69% is 4/9.
-const CHALK = [[1, 20], [1, 10], [1, 8], [1, 6], [1, 5], [1, 4], [2, 7], [1, 3], [4, 11], [2, 5], [4, 9], [1, 2], [4, 7], [8, 13], [4, 6], [8, 11], [4, 5], [10, 11], [1, 1],
-  [11, 10], [6, 5], [5, 4], [11, 8], [6, 4], [13, 8], [7, 4], [15, 8], [2, 1], [9, 4], [5, 2], [11, 4], [3, 1], [10, 3], [7, 2], [4, 1], [9, 2], [5, 1], [6, 1], [7, 1], [8, 1], [10, 1], [12, 1], [16, 1], [20, 1]];
-function chalk(p) {
-  if (!(p > 0) || !(p < 1)) return '';
-  const want = Math.log((1 - p) / p);
-  const [a, b] = CHALK.reduce((x, y) => Math.abs(Math.log(y[0] / y[1]) - want) < Math.abs(Math.log(x[0] / x[1]) - want) ? y : x);
-  return a === b ? 'evens' : `${a}/${b}`;
+// Chance the going rate rises by `up` or more within the year, before fees.
+function jump({ key, shift = 0, minSd = 0, up = 0.25 }) {
+  return mean(BY_YEAR[groupOf(key)].map(([m, sd]) => phi((m + shift - Math.log(1 + up)) / Math.max(sd, minSd))));
+}
+
+// =============================================================
+// Confidence: one number out of 100, and where it came from
+// =============================================================
+// How often buying a card like this, at this price, made money after a year and
+// selling fees, less points where there is little to go on. On cards the model
+// had not seen: scored 26 to 50, 40% made money; 51 to 75, 59%; 76 and over,
+// 82%. In 2021, the worst year, even the last group made money only 35% of the time.
+//
+//   market, pay         going rate without postage, and what you pay all in
+//   cheap, room, fame   what other cards say (above)
+//   shift, minSd        young sets and spikes, as punt() takes them
+//   thin                hardly ever sells, so the going rate is a guess
+//   untested            modern slabs: none were in the measurements
+// `parts` adds up to the score exactly: [{ key, pts }].
+const BANDS = [[25, 'red'], [50, 'amber'], [75, 'green'], [100, 'blue']];
+const HITS = { amber: 0.40, green: 0.59, blue: 0.82, seen: 10344 };
+const THIN_PTS = 5, UNTESTED_PTS = 10;
+const bandOf = score => BANDS.find(([top]) => score <= top)[1];
+function confidence({ key, market, pay, cheap, room, fame, shift = 0, minSd = 0, thin = false, untested = false }) {
+  if (!(market > 0) || !(pay > 0)) return null;
+  const sig = signals({ key, cheap, room, fame });
+  const at = (p, sh) => mean(BY_YEAR[groupOf(key)].map(([m, sd]) => phi((m + sh + Math.log(market * (1 - SELL_FEE) / p)) / Math.max(sd, minSd)))) * 100;
+  const parts = [], base = at(market, 0);
+  let was = base, said = Math.round(base);
+  parts.push({ key: 'start', pts: said });
+  const step = (k, now, keep) => {
+    const pts = Math.round(now) - said;
+    was = now; said += pts;
+    if (pts || keep) parts.push({ key: k, pts });
+  };
+  step('price', at(pay, 0), true);
+  let sh = 0;
+  for (const k of ['cheap', 'room', 'fame']) if (sig[k]) { sh += sig[k]; step(k, at(pay, sh)); }
+  if (shift) { sh += shift; step('set', at(pay, sh)); }
+  if (thin) step('thin', was - THIN_PTS);
+  if (untested) step('untested', was - UNTESTED_PTS);
+  const score = Math.max(1, Math.min(99, said));
+  if (score !== said) parts[parts.length - 1].pts += score - said;
+  return { score, band: bandOf(score), parts, shift: sh, sig, jump: jump({ key, shift: sh, minSd }) };
+}
+// Dearest price that still scores `want`. Null when no price down to a tenth of
+// the going rate does.
+function payFor(o, want) {
+  let lo = o.market * 0.1, hi = o.market * 1.5;
+  if (confidence({ ...o, pay: lo }).score < want) return null;
+  if (confidence({ ...o, pay: hi }).score >= want) return hi;
+  for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (confidence({ ...o, pay: m }).score >= want) lo = m; else hi = m; }
+  return lo;
+}
+
+// =============================================================
+// Hedging
+// =============================================================
+// What a one-in-ten bad year cost, fees included, bought in the same months:
+// one card, three at once, three bought six months apart, and one card at a
+// fifth under. Old holos rise and fall together (their yearly results are 0.7 to
+// 0.8 correlated), so a second card hardly helps. Time and price do.
+const HEDGE = {
+  raw: { one: 0.38, three: 0.32, apart: 0.23, under: 0.23 },
+  mid: { one: 0.52, three: 0.49, apart: 0.37, under: 0.40 },
+  ten: { one: 0.54, three: 0.46, apart: 0.39, under: 0.42 },
+};
+// Several bets as one. They share the year and differ only in their own luck.
+// bets: [{ key, market, pay, shift, minSd }]. Same answer every time it is asked.
+function together(bets, draws = 240) {
+  const L = bets.filter(b => b && b.market > 0 && b.pay > 0), paid = L.reduce((a, b) => a + b.pay, 0);
+  if (!L.length) return null;
+  if (L.length === 1) { const p = punt(L[0]); return { win: p.win, ev: p.ev, worst10: p.worst10, paid }; }   // one card: the card page's own numbers
+  let seed = 7;
+  const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647, all = [], wins = [];
+  for (let y = 0; y < BY_YEAR.raw.length; y++) {
+    let up = 0;
+    for (let d = 0; d < draws; d++) {
+      let back = 0;
+      for (const b of L) {
+        const [m, sd] = BY_YEAR[groupOf(b.key)][y];
+        back += b.market * (1 - SELL_FEE) * Math.exp(m + (b.shift || 0) + Math.max(sd, b.minSd || 0) * Z[Math.floor(rnd() * Z.length)]);
+      }
+      const v = back / paid - 1;
+      all.push(v); if (v > 0) up++;
+    }
+    wins.push(up / draws);
+  }
+  all.sort((a, b) => a - b);
+  return { win: mean(wins), ev: mean(all), worst10: all[Math.floor(all.length / 10)], paid };
 }
 
 // =============================================================
@@ -242,7 +373,7 @@ function rateFrom(data, print, key, usd) {
   const end = rows.length ? rows[rows.length - 1][0] : 0, near = rows.filter(h => h[0] >= end - 90 * 86400000).map(h => h[1]);
   const mid = near.length ? [...near].sort((a, b) => a - b)[near.length >> 1] : last;
   return {
-    sold: Math.min(last, mid) * usd, soldTs: end || 0,
+    sold: Math.min(last, mid) * usd, soldTs: end || 0, cheap: cheapness(data.prints[name], key),
     moves: near.length >= 8 ? near.filter((p, i) => i && Math.abs(p - near[i - 1]) > 0.002 * p).length : null,
   };
 }
@@ -317,5 +448,5 @@ function record(tips, priceNow, now = Date.now()) {
   return out;
 }
 
-root.Pickups = { rateFrom, FIRST_YEAR, BY_YEAR, BY_HOLD, SELL_FEE, RULES, SETTLE_DAYS, phi, groupOf, punt, puntCall, chalk, gradeOf, identify, labelCheck, landed, assess, record };
+root.Pickups = { rateFrom, FIRST_YEAR, BY_YEAR, BY_HOLD, SELL_FEE, RULES, SETTLE_DAYS, phi, groupOf, punt, WEIGH, LADDER, cheapness, signals, jump, HITS, BANDS, bandOf, confidence, payFor, HEDGE, together, gradeOf, identify, labelCheck, landed, assess, record };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

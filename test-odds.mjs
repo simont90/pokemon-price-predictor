@@ -21,7 +21,7 @@ vm.runInContext(`
   const getCollectrData = id => trend[id] == null ? null : { trend: { u: { raw_90d: { pct: trend[id] } } } }, collectrPrintFor = () => 'u';
   const estimateUkSlabShipping = v => v < 40 ? 8 : v < 100 ? 15 : v < 250 ? 18 : v < 600 ? 22 : 25, gradePriceGBP = () => ({ gbp: 0 });
   ${cut("const PC_FACTS_KEY = ", '// A price that came from our own server')}
-  ${cut('const ODDS_FIRST_YEAR', '// ---- What each PSA grade is worth today')}
+  ${cut('const ODDS_MODERN_SPREAD', '// ---- What each PSA grade is worth today')}
   ${cut('function _gradingBreakEven(', '// Whether submitting your own copy')}
   ${cut('function _gradingBeatsBuying(', 'function _slabOnlyCandidates(')}
 `, ctx);
@@ -45,18 +45,12 @@ t('a page with none of it gives nothing', run('parsePCFacts("<html></html>")') =
 
 // --- one-year odds ---
 const old = { i: 'old', sc: 'base3' }, mod = { i: 'mod', sc: 'mod' }, fresh = { i: 'fresh', sc: 'fresh' }, undated = { i: 'u', sc: '' };
-const po = (card, key, pay, market = 100) => run('priceOdds(card, key, { market, pay })', { card, key, pay, market });
-t('old PSA 8 at market is 58%', near(po(old, 'psa8', 100).p, .58), po(old, 'psa8', 100));
-t('a fifth under market is 82%', near(po(old, 'psa8', 80).p, .82), po(old, 'psa8', 80).p);
-t('a fifth over market is 37%', near(po(old, 'psa8', 120).p, .37), po(old, 'psa8', 120).p);
-t('worst and best years are 2021 and 2025', po(old, 'psa8', 100).loYear === 2021 && po(old, 'psa8', 100).hiYear === 2025);
-t('selling fees lower it', po(old, 'raw', 100).net < po(old, 'raw', 100).p);
-t('a new set is marked down hard', po(fresh, 'raw', 100).p < po(mod, 'raw', 100).p - .25, [po(fresh, 'raw', 100).p, po(mod, 'raw', 100).p]);
-t('no release date is not treated as new', near(po(undated, 'raw', 100).p, po(mod, 'raw', 100).p, .001));
+const fa = card => run('_oddsFactors(card, "raw", "unlimited")', { card });
+t('a new set is marked down, an old one is not', fa(fresh).shift < -.4 && fa(old).shift === 0 && fa(old).old === true && fa(mod).old === false, fa(fresh));
+t('no release date is not treated as new', fa(undated).shift === 0 && fa(undated).age === null);
 ctx.trend = { mod: 130 };
-const spiked = po(mod, 'raw', 100); ctx.trend = {};
-t('a card that more than doubled is marked down', spiked.spike === 130 && spiked.p < po(mod, 'raw', 100).p - .1, spiked);
-t('no price, no odds', po(old, 'psa8', 0) === null && po(old, 'gamble', 100) === null);
+const spiked = fa(mod); ctx.trend = {};
+t('a card that more than doubled is marked down', spiked.spike === 130 && spiked.shift < 0, spiked);
 t('dip odds follow the table and never rise with distance', near(run("dipOdds(card,'psa8',100,90)", { card: old }), .44) && run("dipOdds(card,'psa8',100,50)") < .13 && run("dipOdds(card,'psa8',100,110)") === 1);
 t('odds are shown to the nearest five', run('oddsText(.62)') === '60%' && run('oddsText(.02)') === 'under 5%' && run('oddsText(.99)') === 'over 95%');
 

@@ -78,7 +78,7 @@ const start = async (o = {}, body = {}) => { Object.assign(net, { pushes: [], ai
   await W.handleAlertScan(env, at);
   const s = await get(W, env), by = id => s.finds.find(f => f.id === id);
   t('the real one is sent', net.pushes.some(p => p.b.aps.alert.title === 'Dark Alakazam PSA 10, £2,700'), net.pushes.map(p => p.b));
-  t('it says how far under, the odds and that the label was read', /^25% under the £3,611 it sells for\. Wins \d+%, needs \d+%\. Label checked\.$/.test(net.pushes[0].b.aps.alert.body), net.pushes[0].b.aps.alert.body);
+  t('it says how far under, the odds and that the label was read', /^25% under the £3,611 it sells for\. Confidence \d+\. Label checked\.$/.test(net.pushes[0].b.aps.alert.body), net.pushes[0].b.aps.alert.body);
   t('a tap knows which card, grade, price and listing', net.pushes[0].b.open.card === 'base5-1' && net.pushes[0].b.open.key === 'psa10' && net.pushes[0].b.open.pay === 2700 && net.pushes[0].b.open.item === ALAK.id);
   t('a watched card at your price is sent too', net.pushes.some(p => /at your £330/.test(p.b.aps.alert.body) || /At or under your £330/.test(p.b.aps.alert.body)), net.pushes.map(p => p.b.aps.alert.body));
   t('the Japanese card is thrown out by its label', !by('307201730596'), s.finds);

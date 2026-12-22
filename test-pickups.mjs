@@ -1,6 +1,6 @@
 // The pickup rules, on real listings found in December 2026.  node test-pickups.mjs
 import './pickups.js';
-const { identify, labelCheck, landed, assess, punt, puntCall, chalk, record, RULES } = globalThis.Pickups;
+const { identify, labelCheck, landed, assess, punt, confidence, payFor, cheapness, together, bandOf, HITS, record, RULES } = globalThis.Pickups;
 
 let ok = 0, bad = 0;
 const t = (name, pass, got) => { pass ? ok++ : bad++; console.log(`${pass ? 'ok  ' : 'FAIL'} ${name}${pass ? '' : ' → ' + JSON.stringify(got)}`); };
@@ -79,15 +79,37 @@ t('PSA 8 at the going rate: about 42% win after fees', near(fair.win, .42), fair
 t('a fifth under: about 69%, needing about 31%', near(cheap.win, .69) && near(cheap.breakEven, .31, .03), [cheap.win, cheap.breakEven]);
 t('edge and average return agree on the side of nought', [fair, cheap, dear].every(p => p.edge > 0 === p.ev > 0 || Math.abs(p.ev) < .03));
 t('the edge is the price paid', cheap.ev > fair.ev && fair.ev > dear.ev);
-t('at the going rate it loses without the best year', fair.evNoBest < 0 && fair.stake === 0 && puntCall(fair).key !== 'solid', fair.evNoBest);
-t('a fifth under still pays without it', cheap.evNoBest > .05 && puntCall(cheap).key === 'solid', cheap.evNoBest);
+t('at the going rate it loses without the best year', fair.evNoBest < 0 && fair.stake === 0, fair.evNoBest);
+t('a fifth under still pays without it', cheap.evNoBest > .05, cheap.evNoBest);
 t('the top price is where that stops being true', Math.abs(punt({ key: 'psa8', market: 100, pay: cheap.maxPay }).evNoBest) < .01, cheap.maxPay);
 t('the house takes 12.8% at the going rate', near(fair.houseCut, .128, .001));
 t('a bad year on the stake costs a twentieth of the pot at most', [cheap, at('psa10', 80), at('psa8', 50)].every(p => p.stake > 0 && p.stakeShare <= .25 && p.stake * Math.max(0, -p.worst10) <= 150.01), [cheap.stake, at('psa8', 50).stake]);
 t('worst and best years are 2021 and 2025', cheap.worst.year === 2021 && cheap.best.year === 2025);
 t('a marked-down card is a worse bet', punt({ key: 'raw', market: 100, pay: 80, shift: -.42, minSd: .4 }).ev < at('raw', 80).ev);
-t('nothing to bet on, no bet', punt({ key: 'psa8', market: 0, pay: 10 }) === null && puntCall(null) === null);
-t('fair odds read like a bookmaker', chalk(.5) === 'evens' && chalk(.69) === '4/9' && chalk(.25) === '3/1', [chalk(.5), chalk(.69), chalk(.25)]);
+t('nothing to bet on, no bet', punt({ key: 'psa8', market: 0, pay: 10 }) === null);
+
+// --- the score ---
+const cf = (key, pay, o = {}) => confidence({ key, market: 100, pay, ...o });
+t('red to 25, amber to 50, green to 75, blue above', ['red', 'amber', 'amber', 'green', 'green', 'blue'].every((b, i) => bandOf([25, 26, 50, 51, 75, 76][i]) === b));
+t('with nothing known it is the chance of a win after fees', ['raw', 'psa8', 'psa10'].every(k => [70, 100, 130].every(pay => near(cf(k, pay).score / 100, punt({ key: k, market: 100, pay }).win, .012))), cf('psa8', 100));
+t('an old slab at the going rate is amber, a fifth under is green', cf('psa8', 100).band === 'amber' && cf('psa8', 80).band === 'green', [cf('psa8', 100).score, cf('psa8', 80).score]);
+t('paying more never scores more', ['raw', 'psa8', 'psa10'].every(k => { let was = 100; for (let p = 40; p <= 200; p += 4) { const s = cf(k, p, { cheap: .2, fame: 1.3, thin: true }).score; if (s > was) return false; was = s; } return true; }));
+t('the parts add up to the score', [['psa8', 80, {}], ['psa10', 85, { cheap: .4, fame: 1.6, thin: true }], ['raw', 105, { room: -.5, fame: 1 }], ['psa9', 300, { untested: true, minSd: .4, shift: -.55 }], ['psa9', 20, {}]].every(([k, p, o]) => { const c = cf(k, p, o); return c.parts.reduce((a, x) => a + x.pts, 0) === c.score && c.score >= 1 && c.score <= 99; }));
+t('cheap for its other grades helps, dear hurts', cf('psa10', 100, { cheap: .5 }).score > cf('psa10', 100).score && cf('psa10', 100, { cheap: -.5 }).score < cf('psa10', 100).score);
+t('and it counts for nothing on a raw card', cf('raw', 100, { cheap: .5 }).score === cf('raw', 100).score);
+t('lagging the others helps a raw card only', cf('raw', 100, { room: .6 }).score > cf('raw', 100).score && cf('psa8', 100, { room: .6 }).score === cf('psa8', 100).score);
+t('one wild price cannot run away with it', cf('psa10', 100, { cheap: 5 }).score === cf('psa10', 100, { cheap: .7 }).score);
+t('little to go on costs points', cf('psa8', 80, { thin: true }).score === cf('psa8', 80).score - 5 && cf('psa8', 80, { untested: true }).score === cf('psa8', 80).score - 10);
+t('the green price is where green starts', ['raw', 'psa8', 'psa10'].every(k => { const at = payFor({ key: k, market: 100 }, 51); return cf(k, at * .995).score >= 51 && cf(k, at * 1.02).score < 51; }), payFor({ key: 'psa8', market: 100 }, 51));
+t('no price is low enough for some bets', payFor({ key: 'psa8', market: 100, shift: -3 }, 51) === null);
+t('no price, no score', cf('psa8', 0) === null && confidence({ key: 'psa8', market: 0, pay: 5 }) === null);
+t('cheapness reads the other grades', near(cheapness({ psa7: 62.8, psa8: 100, psa9: 197 }, 'psa8'), 0, .02) && cheapness({ psa7: 62.8, psa8: 70, psa9: 197 }, 'psa8') > .3 && cheapness({ psa7: 62.8, psa8: 140, psa9: 197 }, 'psa8') < -.3);
+t('and says nothing on fewer than two of them', cheapness({ psa8: 100, psa9: 197 }, 'psa8') === null && cheapness({ psa7: 62.8, psa9: 197 }, 'psa8') === null);
+const one = together([{ key: 'psa8', market: 100, pay: 100 }]), five = together(Array(5).fill({ key: 'psa8', market: 100, pay: 100 }));
+t('five old slabs at once are barely safer than one', five.worst10 > one.worst10 && five.worst10 < one.worst10 + .12 && near(five.ev, one.ev, .03), [one, five]);
+t('paying less is safer than either', together([{ key: 'psa8', market: 100, pay: 80 }]).worst10 > one.worst10 + .08);
+t('the hit rates the page quotes rise with the score', HITS.amber < HITS.green && HITS.green < HITS.blue);
+
 t('longer holds did better at every step', Object.values(globalThis.Pickups.BY_HOLD).every(r => r.every((v, i) => !i || v > r[i - 1])));
 
 // --- the record ---

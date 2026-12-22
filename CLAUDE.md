@@ -59,15 +59,18 @@ each re-ranked the same cards. Old hashes still resolve through `go()`.
   `targetGBP`; `pkm-watchlist-v1` keeps the alert state for the same ids.
   `_wlUnify()` fills either side from the other without stamping an edit, so it
   can't beat a newer list on the server. Always go through `addToWatchlist` /
-  `removeFromWatchlist` / `wlEntry`. Home groups it: Buy now, Getting close,
-  Watching.
+  `removeFromWatchlist` / `wlEntry`. Home groups it: At your price,
+  Getting close, Watching.
 - **Ideas → Pickups** (the tab it opens on) lists PSA slabs on eBay UK against
   what they sell for. See "Pickups and phone alerts".
+- **Ideas → Graph** plots old holos: chance of a 25% rise in a year against how
+  far each has already risen, for raw and PSA 7 to 10. See "The score".
 - **Ideas → Slabs** lists slabs worth buying already graded, then raw cards
   worth grading yourself. Both come from `slabOrRaw()`.
 - **Card page tabs:** Overview, Listings, Strategy, Details. Overview is the
-  buy decision and must fit one screen. Grading lives in Strategy, and so does
-  **The punt**: the card read as a bet, at a price you can change.
+  buy decision and must fit one screen. Strategy opens with **the bet**: the score,
+  reward, risk and how each is worked out, at a price you can change. Grading
+  is below it.
 - **Budget** is one row per month and restarts each calendar year
   (`budgetMonths(year)`), then fits the watchlist into what is left.
 
@@ -133,7 +136,8 @@ style.css               # Single stylesheet, ~13k lines. The Dec 2026 layer at t
 data/cards-db.js        # 26k+ Pokémon cards (EN + JP), static.
 data/sets-db.js         # Set metadata (release date, pack counts, etc.).
 data/pokedex-db.js      # National Pokédex: normalised species name (EN + JP) → dex number.
-pickups.js              # Pickup rules and the odds table, shared by the site, the worker and the tests.
+data/vintage-peers.js   # What 41 studied slabs and 393 raw holos did, rounded. The card comparisons and the graph.
+pickups.js              # Score, pickup rules and the odds table, shared by the site, the worker and the tests.
 worker-paste-this.js    # Latest Cloudflare Worker source — deploy via `npx wrangler deploy`.
 wrangler.toml           # Wrangler config: worker name, KV binding. Do not store secrets here.
 tools/setup-alerts.sh   # One command for the owner's Mac: push key into the worker, then deploy.
@@ -349,6 +353,8 @@ The worker is a single file: `worker-paste-this.js` in this repo. To change it:
   pair code): settings, phones, and the cards to look for. `POST /alerts/test`
   sends one. `GET /slab-check?url=` reads the PSA label in a listing's photo;
   signed in only, because each read costs money. See "Pickups and phone alerts".
+- `GET /vintage-raw` → raw prices of WOTC holos for the graph, from TCGCSV's daily
+  file. Kept in KV, refreshed after three days, one reading kept a month.
 - `GET /ebay-item?url=` → one listing via the Browse API, priced or auction.
   `searchEbay` asks only for `FIXED_PRICE`, so auctions are invisible to the
   marketplace scan; this is the only path that sees them. eBay item URLs carry
@@ -449,6 +455,7 @@ Excluded from sync (device-local):
   `pkm-sync-last-hash` — the sync system's own state.
 - `pkm-price-sync-last-v1` — refresh timestamp.
 - `pc-facts-v1` — PSA counts and sales pace per card, re-read from the source.
+- `vintage-raw-v1` — raw prices of the old holos from the worker's `/vintage-raw`.
 - `pickups-v1` — what Pickups found and when each card was checked. `alerts-v1`,
   `alerts-said-v1` — this phone's alert settings and what it has been told.
 - `fx-rates-cache-v1` — 12h currency-rate cache. Deliberately unprefixed:
@@ -600,32 +607,65 @@ nearest sold one. The ratio straight from the PSA 10 is only used when the
 PSA 10 is the only price there is. `computeHoldCore` passes `'unlimited'`
 because it is print-blind.
 
-## Odds: worth more in a year, and raw or slab (Dec 2026)
+## The score: a number out of 100, and what it is made of (Dec 2026)
 
-Two questions, each with one function. Never compute either at a call site.
-The table itself (`Pickups.BY_YEAR`) lives in `pickups.js`, because the worker
-needs it for alerts.
+**One function decides, `Pickups.confidence()` in `pickups.js`.** `confFor(card,
+key, print, { market, pay })` asks it for a card. The ring, the verdict word, "Pay
+up to", the ladder's Score column, pasted listings, Pickups and the phone alerts
+all read it. Never work out odds, or a "good price", at a call site.
 
-**`priceOdds(card, key, { market, pay, print })` — is it worth more than I paid
-in a year?** `strategyOdds` and `gradeOddsNow` wrap it. It is the plain average
-of five real purchase years (`ODDS_BY_YEAR`, 2021 to 2025, by raw / PSA 1–9 /
-PSA 10), with the worst and best year always shown beside it.
+| Score | Colour | Word |
+|---|---|---|
+| 1–25 | red | Avoid |
+| 26–50 | amber | Wait |
+| 51–75 | green | Buy |
+| 76+ | blue | Strong buy |
 
-- Measured on 41 WOTC-era cards' monthly prices, 2020 to 2026, plus 22,241
-  one-year holds of raw cards of every era from 2024.
-- **The year decides more than the card.** Up a year later: 23% of 2021
-  purchases, 30% of 2022, 58% of 2023, 91% of 2024, 97% of 2025. A first model
-  that learned an average and a spread said 72% for 2021, where 11% happened.
-  So show the range; do not present the average alone as a forecast.
-- Momentum, dips and distance from the high barely separated winners (39–57%
-  within any one month). Do not add them back without a held-out test.
-- What did hold up: paying under the going rate (20% under is 82% against 58%
-  at market), new sets (`ODDS_NEW_SET`: 33% up from sets under 3 months old, 39%
-  at 3–6, 47% at 6–12, 76%+ after a year), and raw cards already up 65%+ in three
-  months (`ODDS_SPIKE`). A set under a year old never gets a Buy verdict.
-- **Not tested: modern slabs.** The page says so. Undated sets are not treated
-  as new.
-- Shown to the nearest 5%, "under 5%" and "over 95%" at the ends (`oddsText`).
+The bands and colours are the owner's. The score **is** the chance, in 100, that
+the card sells in a year for more than was paid, after eBay's 12.8%. It is the
+plain average of five real purchase years (`Pickups.BY_YEAR`, 2021 to 2025, by raw
+/ PSA 1–9 / PSA 10), moved by the things below. `parts` lists every move and adds
+up to the score, so the page can show the working. "Pay up to" is the price where
+it stops being green (`greenPrice`).
+
+Counted, because it held up on cards it had not seen (`WEIGH`):
+
+- **Price paid against the going rate.** The biggest lever by far.
+- **Slabs: cheap for its own other grades** (`cheapness`, against `LADDER`). Cheap
+  PSA 10s jumped 25% within a year 46% of the time, dear ones 26%.
+- **Raw: has risen less than the others.** Half weight: the evidence is 2025–26.
+- **Demand for the Pokémon** (`_betFacts` fame). Half weight.
+- Sets under a year old, raw cards that have just spiked, ten points off modern
+  slabs (never tested) and five off cards that hardly sell.
+
+Shown but **not** counted, because it predicted nothing: momentum, swings, copies
+graded, sales pace, distance from the high, the card's own track record. Do not add
+them back without a test on cards the numbers were not fitted to.
+
+- On 10,344 held-out cases, amber made money 40% of the time, green 59%, blue 82%
+  (`HITS`). If the weights change, measure these again and change the text.
+- **The year decides more than the card.** In 2021 even the top band made money
+  only about a third of the time. The page always shows all five years.
+- **Hedging barely works across old cards**: they move together (0.7–0.8). The
+  one-in-ten loss on a PSA 1–9 is 52%, three at once 49%, three bought six months
+  apart 37%, one bought 20% cheaper 40% (`HEDGE`). `together(bets)` does this for
+  the month's picks on Budget. Never tell the owner that more cards means less risk.
+
+**`data/vintage-peers.js`** is what "other cards" means. `slabs`: 41 old holos with
+sold prices for raw and PSA 7 to 10, moves, swing, worst fall, sales, PSA counts and
+how often past buyers won. `raw`: 393 WOTC holos with a few dated prices since March
+2024. Rounded, derived figures only; never commit a source's full price history.
+It and `LADDER` are dated December 2026 and age: prices in it stop being used as
+prices after 120 days (`_studyGradeUSD`), and `GET /vintage-raw` on the worker
+refreshes the raw ones every three days. `betPeers(key)` joins the file with any
+card opened here, and gives the ranks in brackets.
+
+**The graph** (`renderVintageMap`). Up is the chance of a 25% rise in a year; across
+is the rise so far, past year for slabs and since March 2024 for raw, because the
+past year is what raw's chance is worked out from and would draw a straight line.
+Top left is "Primed", bottom right "Already jumped". Dot colour is the score band.
+
+## Raw or slab (Dec 2026)
 
 **`gradingOdds(card, variant, rungs, rawUSD)` — what does a raw copy bought
 unseen come back as?** PSA's counts from the price page, else the typical WOTC
@@ -643,7 +683,8 @@ split (`ERA_GRADE_SHARE`), else a labelled guess.
 `pc-facts-v1` (device-local, 400 cards) holds what `parsePCFacts()` reads off a
 price page: PSA counts, sales per 90 days, three-month raw move. One page per
 card per 30 days, only for cards being opened or refreshed. Never sweep the
-catalogue for it. `node test-odds.mjs` covers the reader and both functions.
+catalogue for it. `node test-odds.mjs` covers the reader and the grading odds,
+`test-pickups.mjs` the score, `test-vintage-raw.mjs` the raw price route.
 
 ## Pickups and phone alerts (Dec 2026)
 
@@ -674,19 +715,11 @@ get more alerts: most days there should be none.
 ordinary listings look like bargains. A price that moved five times or fewer in
 90 days needs 10 points more off, because it hardly ever sells.
 
-**The punt** turns a gambler's checks into card ones: win chance (sold in a year
-for more than you paid, after eBay's 12.8%), the chance needed to break even,
-edge, average result, top price, payout, one-in-ten loss, stake, going rate as
-the line, form, time in hand. Measured on the same 41 cards as the odds.
-
-- **The edge is the price paid.** At the going rate a PSA 1 to 9 wins 42% and
-  averages +1%; a fifth under, 69% and +26%.
-- The verdict and top price leave out the best year, because 2025 alone carries
-  the average. "Needs a boom" means it only pays with another one.
-- The stake is a quarter of the Kelly figure, and never so much that a
-  one-in-ten result costs over a twentieth of the year's card budget. Plain Kelly
-  says bet everything, which is what a small sample does to it.
-- Form is shown and not counted. It did not predict anything.
+**The bet** (`punt`) turns a gambler's checks into card ones: win chance, average
+result, one-in-ten loss, stake. The stake is a quarter of the Kelly figure, and
+never so much that a one-in-ten result costs over a twentieth of the year's card
+budget. Plain Kelly says bet everything, which is what a small sample does to it. It
+leaves out the best year, because 2025 alone carries the average.
 
 **The worker's scan** (`handleAlertScan`, every 15 minutes): the newest PSA
 vintage slabs, plus three watched cards in full so price cuts are caught. Each
@@ -735,12 +768,13 @@ game.
 
 ## Gold, Silver, Bronze: three answers, not three ranks of the same answer
 
-The Strategy and Overview tables mark medals in words (Best buy, Step up or
+The Strategy and Overview tables mark medals in words (Best grade, Step up or
 Alternative, Cheapest way in) instead of the old Best pick / Collector pick pair.
 `_medalPicks()` computes them; `bestLongTermPick` is untouched underneath,
 because Ideas (By grade) and the home signal still read it.
 
-- **Gold — best buy.** The route clearing the 5-year opportunity-cost bar when
+- **Gold — best grade.** Named that because the score, not the medal, says buy.
+  The route clearing the 5-year opportunity-cost bar when
   one does, otherwise the strongest rung below the biggest cliff. Gold is
   **comparative**: on a card where nothing clears the bar it still marks the
   best way in, and the tooltip says so. It must never read as an endorsement of
