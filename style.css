@@ -12548,6 +12548,10 @@ html .cv-hero { display: flex; align-items: center; gap: 14px; margin: 0 0 10px;
 .cv-sub .cd-ph-set, html .page .cv-sub button.cd-ph-set { min-width: 0; min-height: 0; margin: 0; padding: 2px 0; border: 0; opacity: 1; background: none; color: var(--text-muted); font: inherit; text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--line); cursor: pointer; }
 .cv-sub .cd-ph-meta { opacity: 1; margin: 0; font: inherit; color: var(--text-muted); }
 .cv-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.cv-cond { display: flex; flex-wrap: wrap; gap: 0 10px; margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--text); font-variant-numeric: tabular-nums; } .cv-cond[hidden] { display: none; }
+.cv-cond span { white-space: nowrap; } .cv-cond i { font-style: normal; color: var(--text-faint); }
+.cond-look { margin-left: 8px; font-size: 12px; color: var(--text-faint); }
+@container (max-width: 520px) { .cond-look { display: none; } }
 .cv-hero .cd-ph-price { font: 700 22px/1.15 var(--font); letter-spacing: -0.02em; color: var(--text); font-variant-numeric: tabular-nums; }
 .cv-hero .cd-ph-delta { font: 600 13px/1.2 var(--font); padding: 0; background: none; }
 .cd-ph-delta.is-flat { color: var(--text-muted); }
@@ -12650,7 +12654,7 @@ html .punt-quick select.bet-vs { flex: 1 1 146px; width: auto; min-width: 0; max
 
 /* Tables shed columns by their own width: the same card page gives them 594px on
    an opened Duo and about 400px beside the chart in landscape. */
-#cvLadder, #holdGrid, #holdOutcomes, #oddsBlock { container-type: inline-size; }
+#cvLadder, #holdGrid, #holdOutcomes, #oddsBlock, #cvConditions { container-type: inline-size; }
 @container (max-width: 640px) { .medal + .ladder-w { display: none; } }
 @container (max-width: 560px) { .ladder .if-open.ladder-x, .medal .if-open { display: none !important; } }
 .ladder { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -13079,8 +13083,8 @@ html:is([data-nav-rail="right"], [data-nav-rail="left"]) .page-nav {
 html[data-nav-rail="right"] .page-nav { left: auto !important; right: calc((var(--rail-col) - var(--rail-w)) / 2) !important; padding: 0 !important; width: var(--rail-w) !important; }
 html[data-nav-rail="left"]  .page-nav { right: auto !important; left: calc((var(--rail-col) - var(--rail-w)) / 2) !important; padding: 0 !important; width: var(--rail-w) !important; }
 html:is([data-nav-rail="right"], [data-nav-rail="left"]) .page-nav-btn { flex: 0 0 auto; width: 100%; max-width: none; min-height: 54px; border-radius: 12px; }
-html[data-nav-rail="right"] .app { padding-right: calc(var(--rail-col) + 10px) !important; padding-left: max(var(--pad), env(safe-area-inset-left, 0px)) !important; padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
-html[data-nav-rail="left"]  .app { padding-left: calc(var(--rail-col) + 10px) !important; padding-right: max(var(--pad), env(safe-area-inset-right, 0px)) !important; padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
+html[data-nav-rail="right"] .app { padding-right: calc(var(--rail-col) + 10px) !important; padding-left: max(var(--pad), env(safe-area-inset-left, 0px)) !important; padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 6px); }
+html[data-nav-rail="left"]  .app { padding-left: calc(var(--rail-col) + 10px) !important; padding-right: max(var(--pad), env(safe-area-inset-right, 0px)) !important; padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 6px); }
 html[data-nav-rail="right"] .hdr-popup { left: auto !important; right: calc(var(--rail-col) + 8px) !important; top: auto; bottom: 12px; max-height: calc(100dvh - 24px); }
 html[data-nav-rail="left"]  .hdr-popup { right: auto !important; left: calc(var(--rail-col) + 8px) !important; top: auto; bottom: 12px; max-height: calc(100dvh - 24px); }
 /* Closed, the column is tall: bigger targets, and More opens over the content. */

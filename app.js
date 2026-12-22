@@ -784,6 +784,7 @@ async function init() {
   setupPsaLink();
   setupPsaPop();
   _collectrMigrateCache();
+  setTimeout(() => repairCollectrIds().catch(() => {}), 4000);
   setupCollectr();
   try { setupEbayWatch(); } catch {}
   setupCertLookup();
@@ -986,6 +987,16 @@ function getCharacterMultiplier(cardName, card) {
 }
 
 // ---- Get Current Price (live or fallback to static) ----
+// What a raw copy goes for, out of one set of prices. TCGplayer's near mint price
+// leads because the price graph, the conditions line and the catalogue are near mint
+// too. PriceCharting's figure averages in played copies, so it only fills a gap:
+// blending the two gave a headline that matched nothing else on the page.
+function _rawOf(lp, id) {
+  if (!lp) return 0;
+  if (lp.tcgMarket > 0) return lp.tcgMarket;
+  const cat = id && _catalogueTcg(id);
+  return (cat && cat.usd) || lp.pcUngraded || lp.market || lp.mid || lp.avg7 || lp.cmTrend || 0;
+}
 function getCurrentPrice(card) {
   // Collectr leads on graded and PriceCharting leads on raw, and the split is
   // deliberate. Collectr's ungraded figure is not the number Collectr's own
@@ -1015,20 +1026,13 @@ function getCurrentPrice(card) {
 
   // If we have live price data for the selected card, use it
   if (livePrice && selectedCard && card.i === selectedCard.i && !_pcNA) {
-    // Midpoint when both PC and TCGPlayer have prices (computed inline so stale cache still benefits)
-    if (livePrice.pcUngraded > 0 && livePrice.tcgMarket > 0) return (livePrice.pcUngraded + livePrice.tcgMarket) / 2;
-    if (livePrice.pcUngraded > 0) return livePrice.pcUngraded;
-    if (livePrice.market > 0) return livePrice.market;
-    if (livePrice.mid > 0) return livePrice.mid;
-    if (livePrice.avg7 > 0) return livePrice.avg7;
+    const v = _rawOf(livePrice, card.i);
+    if (v > 0) return v;
   }
-  // Check cache — mirror live priority: midpoint when both PC and TCG available
   const cached = getCachedPrice(card.i);
   if (cached && !_pcNA) {
-    if (cached.pcUngraded > 0 && cached.tcgMarket > 0) return cached.market > 0 ? cached.market : (cached.pcUngraded + cached.tcgMarket) / 2;
-    if (cached.pcUngraded > 0) return cached.pcUngraded;
-    if (cached.market > 0) return cached.market;
-    if (cached.mid > 0) return cached.mid;
+    const v = _rawOf(cached, card.i);
+    if (v > 0) return v;
   }
   // Collectr's ungraded price, kept as a fallback rather than the lead.
   const _crRaw = (typeof collectrRawUSD === 'function')
@@ -2224,8 +2228,8 @@ async function fetchLivePriceEN(cardId) {
   const tcg = d.tcgplayer?.prices || {};
   const cm = d.cardmarket?.prices || {};
 
-  // TCGPlayer: pick the best sub-type (holofoil > reverseHolofoil > normal > 1stEditionHolofoil > etc)
-  const tcgTypes = ['holofoil', 'reverseHolofoil', 'normal', '1stEditionHolofoil', 'unlimitedHolofoil', '1stEditionNormal', 'unlimited'];
+  // TCGPlayer: pick the best sub-type (the ordinary print, reverse holo last)
+  const tcgTypes = ['holofoil', 'unlimitedHolofoil', 'normal', 'unlimited', '1stEditionHolofoil', '1stEditionNormal', 'reverseHolofoil'];
   let tcgPrices = null;
   for (const t of tcgTypes) {
     if (tcg[t]) { tcgPrices = tcg[t]; break; }
@@ -2274,7 +2278,7 @@ function extractTcgProductId(url) {
 // `card` is used for set.id + number queries (most reliable approach).
 // The TCGPlayer product ID embedded in the saved URL is used as a last-ditch
 // fallback in case pokemontcg.io ever indexes that field.
-const TCG_PRICE_TYPES = ['holofoil','reverseHolofoil','normal','1stEditionHolofoil','unlimitedHolofoil','1stEditionNormal','unlimited'];
+const TCG_PRICE_TYPES = ['holofoil','unlimitedHolofoil','normal','unlimited','1stEditionHolofoil','1stEditionNormal','reverseHolofoil'];
 
 async function fetchTCGPlayerPriceByProductId(productId, card) {
   // Primary: worker reads the TCGPlayer product page directly (bypasses CORS + API lock)
@@ -3045,7 +3049,7 @@ async function _renewStoredRow(card, fetchId) {
     const pc = await fetchPriceChartingData(card);
     if (fetchId !== livePriceFetchId || !pc || !(pc.pcUngraded > 0 || pc.pcPsa10 > 0)) return;
     const next = { ...livePrice, ...pc, source: 'pricecharting', _rowTs: 0 };
-    next.market = pc.pcUngraded > 0 ? (next.tcgMarket > 0 ? (pc.pcUngraded + next.tcgMarket) / 2 : pc.pcUngraded) : next.market;
+    next.market = _rawOf(next) || pc.pcUngraded || 0;
     next.mid = pc.pcUngraded || next.mid;
     next.priceIsComposite = pc.pcUngraded > 0 && next.tcgMarket > 0;
     livePrice = next;
@@ -3367,6 +3371,7 @@ window.switchMarketPCVariant = async function(variant) {
   try { renderCollectrRow(); } catch {}
   try { _refreshLiveHeadline(); } catch {}
   if (typeof renderHoldStrategy === 'function') try { renderHoldStrategy(selectedCard); } catch {}
+  ensureCollectrData(selectedCard);         // Base Set's early prints are a product of their own
 
   let pd = null;
   try {
@@ -3417,16 +3422,18 @@ window.switchMarketPCVariant = async function(variant) {
 function _refreshLiveHeadline() {
   const el = document.getElementById('liveMainPrice');
   if (!el || !selectedCard) return;
-  const usd = (typeof collectrRawUSD === 'function') ? collectrRawUSD(selectedCard, _marketPCVariant || 'unlimited') : 0;
-  const lp  = _livePriceVariant || livePrice || getCachedPrice(selectedCard.i) || {};
-  const mid = (lp.pcUngraded > 0 && lp.tcgMarket > 0) ? (lp.pcUngraded + lp.tcgMarket) / 2 : 0;
-  const price = usd > 0 ? usd
-              : mid > 0 ? mid
-              : (lp.pcUngraded || lp.market || lp.mid || 0);
+  const { usd: price, src } = _headlineRaw(_livePriceVariant || livePrice || getCachedPrice(selectedCard.i) || {});
   el.textContent = price > 0 ? fmtGBP(price) : '—';
   const sub = document.getElementById('liveMainUSD');
-  if (sub) sub.textContent = price > 0
-    ? fmtUSD(price) + (usd > 0 ? ' · Collectr' : mid > 0 ? ' · PC & TCG avg' : '') : '';
+  if (sub) sub.textContent = price > 0 ? `${fmtUSD(price)} · ${src}` : '';
+}
+// The Details tab's headline: the same raw price as the top of the page. A 1st
+// Edition or Shadowless one comes from Collectr, which quotes each print.
+function _headlineRaw(lp) {
+  const print = _marketPCVariant || 'unlimited', cr = print === 'unlimited' ? 0 : collectrRawUSD(selectedCard, print);
+  if (cr > 0) return { usd: cr, src: 'Collectr' };
+  const usd = print === 'unlimited' ? getCurrentPrice(selectedCard) : lp.pcUngraded || 0;
+  return { usd, src: print === 'unlimited' && (lp.tcgMarket > 0 || _catalogueTcg(selectedCard.i)) ? 'near mint' : 'average of raw copies' };
 }
 
 // Render live pricing panel
@@ -3444,27 +3451,8 @@ function renderLivePrice(data) {
   const hasCM = data.cmTrend > 0 || data.cmAvg7 > 0;
   const hasPC = data.pcUngraded > 0;
 
-  // Primary live price — midpoint when both PC and TCGPlayer have prices
-  const _pcTcgMid = (data.pcUngraded > 0 && data.tcgMarket > 0)
-    ? (data.pcUngraded + data.tcgMarket) / 2
-    : 0;
-  // Collectr's ungraded figure leads when it has one — it follows PSA sales
-  // rather than blending listings, and it is quoted per print, so switching
-  // between Unlimited and 1st Edition moves this number as it should.
-  const _crRawUSD = (typeof collectrRawUSD === 'function' && selectedCard)
-    ? collectrRawUSD(selectedCard, _marketPCVariant || 'unlimited') : 0;
-  const isComposite = !(_crRawUSD > 0) && _pcTcgMid > 0;
-  const primaryPrice = _crRawUSD > 0
-    ? _crRawUSD
-    : isComposite
-      ? _pcTcgMid
-      : (data.pcUngraded > 0)
-        ? data.pcUngraded
-        : (data.market || data.mid || data.cmTrend || data.cmAvg7 || 0);
-  $('liveMainPrice').textContent = primaryPrice > 0 ? fmtGBP(primaryPrice) : '—';
-  $('liveMainUSD').textContent = primaryPrice > 0
-    ? fmtUSD(primaryPrice) + (_crRawUSD > 0 ? ' · Collectr' : isComposite ? ' · PC & TCG avg' : '')
-    : '';
+  const primaryPrice = selectedCard ? _headlineRaw(data).usd : _rawOf(data);
+  _refreshLiveHeadline();
 
   // Comparison to static price
   if (selectedCard && selectedCard.p > 0 && primaryPrice > 0) {
@@ -3682,12 +3670,7 @@ function renderLivePrice(data) {
 // Recalculate model with live price
 function recalcWithLivePrice(card) {
   if (!card || !livePrice) return;
-  // Pick best live price — midpoint when both PC and TCGPlayer have prices
-  const lp = (livePrice.pcUngraded > 0 && livePrice.tcgMarket > 0)
-    ? (livePrice.pcUngraded + livePrice.tcgMarket) / 2
-    : (livePrice.pcUngraded > 0)
-      ? livePrice.pcUngraded
-      : (livePrice.market || livePrice.mid || livePrice.cmTrend || 0);
+  const lp = _rawOf(livePrice, card.i);
   if (lp <= 0) return;
 
   // These two tiles have to agree with the headline above them, so they resolve
@@ -4999,6 +4982,7 @@ function renderCardPageHead(card) {
       deltaEl.className = 'cd-ph-delta ' + (pct > 0.5 ? 'is-up' : pct < -0.5 ? 'is-down' : 'is-flat');
     }
   }
+  renderConditionLine(card);
 }
 
 function _paintGemTile(card) {
@@ -7536,8 +7520,8 @@ async function _alCall(method, body, path = '/alerts') {
 
 // What the worker needs to recognise a card and know what it is worth without
 // asking the phone: about 150 bytes a card.
-function _alHunt(card, w) {
-  const h = { i: card.i, ...pickupCard(card), a: _oddsFactors(card, 'psa8', 'unlimited').old ? 1 : 0, f: _prefersSlab(card) ? getCharacterMultiplier(card.n, card) : 0, p: {} };
+function _alHunt(card, w, P) {
+  const h = { i: card.i, ...pickupCard(card), a: _oddsFactors(card, 'psa8', 'unlimited').old ? 1 : 0, f: _prefersSlab(card) ? getCharacterMultiplier(card.n, card) : 0, c: P ? +P.of(card.i) || 0 : 0, e: P ? +P.early(card.i) || 0 : 0, p: {} };
   const prints = ['unlimited', ...(getCollectrData(card.i) ? ['1sted', 'shadowless'] : [])];
   for (const pr of prints) for (let g = 4; g <= 10; g++) {
     const key = 'psa' + g, q = pickupRate(card, key, pr);
@@ -7551,10 +7535,10 @@ function _alHunt(card, w) {
   return h;
 }
 async function _alHunts(scope) {
-  const watched = wishlist.map(w => [getCardById(w.id), w]).filter(x => x[0]), have = new Set(watched.map(x => x[0].i)), out = [];
+  const P = await loadProductIds(), watched = wishlist.map(w => [getCardById(w.id), w]).filter(x => x[0]), have = new Set(watched.map(x => x[0].i)), out = [];
   const all = [...watched, ...(scope === 'watch' ? [] : pickupPool().filter(c => !have.has(c.i)).slice(0, 200).map(c => [c, null]))];
   for (let i = 0; i < all.length; i++) {
-    try { out.push(_alHunt(all[i][0], all[i][1])); } catch {}
+    try { out.push(_alHunt(all[i][0], all[i][1], P)); } catch {}
     if (i % 8 === 7) await new Promise(r => setTimeout(r, 0));    // stay out of the way of scrolling
   }
   return out;
@@ -7827,6 +7811,7 @@ function renderCardDecision(card) {
     </button>`;
   renderCardLadder(card);
   renderOddsBlock(card, sel, print, target > 0 && (w.grade || 'raw') === key ? target : 0);
+  renderConditionTable(card);
 }
 
 // =============================================================
@@ -9916,6 +9901,63 @@ function getCollectrSetHint(cardId) {
   return hit && hit.setUrl ? { url: hit.setUrl, label: hit.setLabel || '' } : null;
 }
 
+// ---- Which Collectr product a card is ----
+// Collectr numbers its products as TCGplayer does (265 of 265 checked, 22/12/2026),
+// and tools/refresh-prices.mjs writes TCGplayer's number down for every card it
+// matches. Matching by set name instead gave Base Set the prices of Base Set 2, and
+// Team Rocket those of EX Team Rocket Returns.
+let _prodWait = null;
+function loadProductIds() {
+  const v = ((document.querySelector('script[src^="app.js"]') || {}).src || '').split('?v=')[1] || '';
+  return _prodWait ||= fetch(`data/product-ids.json?v=${v}`).then(r => r.ok ? r.json() : Promise.reject()).then(d => {
+    const all = new Set(Object.values(d.early).map(String));
+    for (const s in d.sets) for (const n in d.sets[s]) all.add(String(d.sets[s][n]));
+    return { all, early: id => String(d.early[id] || ''), of: id => { const c = id.lastIndexOf('-'); return String((d.sets[id.slice(0, c)] || {})[id.slice(c + 1)] || ''); } };
+  }).catch(() => { _prodWait = null; return null; });
+}
+// A link you pasted yourself is never overruled.
+const _crOwn = () => _lsJSON('pkm-collectr-own-v1') || {};
+function _crSetOwn(id, on) { const o = { ..._crOwn() }; if (on) o[id] = 1; else delete o[id]; localStorage.setItem('pkm-collectr-own-v1', JSON.stringify(o)); }
+const _crWrong = (P, id, pid) => { const want = P.of(id); return want && pid !== want && !_crOwn()[id] && (!pid || P.all.has(pid)) ? want : ''; };
+
+// Once a visit: put right any card still pointing at another card's product, here or
+// synced in from a device on older code, and ask again for the ones you watch.
+async function repairCollectrIds() {
+  const P = await loadProductIds();
+  if (!P) return;
+  const ids = getCollectrIds(), wrong = Object.keys(ids).filter(id => _crWrong(P, id, String(ids[id])));
+  if (!wrong.length) return;
+  for (const id of wrong) { ids[id] = P.of(id); _sigCache.delete(id); _hcCache.delete(id); }
+  setCollectrId(wrong[0], ids[wrong[0]]);
+  _collectrRev++;
+  const bad = new Set(wrong), s = _pkStore();
+  s.items = s.items.filter(x => !bad.has(x.card)); for (const id of wrong) delete s.at[id];
+  _pkSave();
+  for (const w of wishlist) if (bad.has(w.id) && getCardById(w.id)) { try { await fetchCollectrData(getCardById(w.id)); } catch {} }
+  if (selectedCard && bad.has(selectedCard.i)) ensureCollectrData(selectedCard);
+  if (_pageShown('pageHome')) renderHomeDashboard();
+  try { _alSet({ sig: '' }); alertsSend(); } catch {}
+}
+// Names the worker used to match to the wrong set. Its reply for these is only right
+// by product number, so the name is left out.
+const _CR_CLASH = new Set(['base1', 'base5', 'ex3', 'pl1', 'xy1', 'g1', 'bw11', 'cel25', 'sm115', 'swsh45', 'swsh9', 'swsh10', 'swsh11', 'swsh12', 'swsh12pt5', 'me55']);
+
+// Base Set's 1st Edition and Shadowless copies are a second product. Fetched when one
+// of those prints is chosen, and kept with the card's own.
+async function _addEarlyPrints(card, data, variant, P) {
+  const id = variant !== 'unlimited' && P && P.early(card.i);
+  if (!id || collectrPrintFor(data, variant) || card._crEarlyTried) return data;
+  card._crEarlyTried = true;
+  const r = await fetch(`${getMktWorkerUrl()}/collectr?${new URLSearchParams({ productId: id, variant })}`), d = await r.json().catch(() => null);
+  if (!r.ok || !d || !d.prints) return data;
+  const out = { ...(data || d), prints: { ...d.prints, ...(data && data.prints) }, trend: { ...d.trend, ...(data && data.trend) },
+    price_history: [...((data && data.price_history) || []), ...(d.price_history || [])].slice(0, COLLECTR_HISTORY_CAP) };
+  const cache = _collectrCache(), key = getCollectrId(card.i) || `card:${card.i}`;
+  cache[key] = { ts: Date.now(), ...cache[key], data: out };
+  _collectrCacheWrite(cache);
+  return out;
+}
+
 // Resolution is automatic: the worker matches the card by set and number
 // against Collectr's own set pages, which costs nothing. A pasted link is only
 // needed for cards Collectr does not render on the set page. Every price fetch
@@ -9923,6 +9965,15 @@ function getCollectrSetHint(cardId) {
 // reused until it is a day old and `force` is the only way past it.
 async function fetchCollectrData(card, { force = false, variant = 'unlimited' } = {}) {
   if (!card || !card.i) return null;
+  const P = await loadProductIds(), want = P && _crWrong(P, card.i, getCollectrId(card.i));
+  if (want) setCollectrId(card.i, want);
+  if (force) card._crEarlyTried = false;
+  const rev = _collectrRev, data = await _addEarlyPrints(card, await _fetchCollectr(card, { force, variant }), variant, P);
+  // What was worked out from the old prices goes with them.
+  if (want || rev !== _collectrRev) { _sigCache.delete(card.i); _hcCache.delete(card.i); }
+  return data;
+}
+async function _fetchCollectr(card, { force, variant }) {
   const pid = getCollectrId(card.i);
   const cacheKey = pid || `card:${card.i}`;
   const cache = _collectrCache();
@@ -9945,7 +9996,7 @@ async function fetchCollectrData(card, { force = false, variant = 'unlimited' } 
   // they are the only way it can answer which grades exist, or say anything at
   // all when the metered call cannot be paid for. Sent only as a fallback for
   // an unknown id, a card that had been resolved once could never get either.
-  const setName = (typeof setsData !== 'undefined' && setsData?.[card.sc]?.name) || '';
+  const setName = (!_CR_CLASH.has(card.sc) && typeof setsData !== 'undefined' && setsData?.[card.sc]?.name) || '';
   if (setName && card.cn) {
     qs.set('set', setName);
     qs.set('number', String(card.cn));
@@ -9977,7 +10028,7 @@ async function fetchCollectrData(card, { force = false, variant = 'unlimited' } 
         const fd = await fr.json().catch(() => null);
         if (fd && fd.found && fd.product_id) {
           setCollectrId(card.i, fd.product_id);
-          return await fetchCollectrData(card, { force: true, variant });
+          return await _fetchCollectr(card, { force: true, variant });
         }
       } catch {}
     }
@@ -10069,6 +10120,7 @@ const PH_GRADE_COLOURS = {
 
 // Rows for one print, bucketed by grade, oldest first, inside the window.
 function _phSeries(card, { print, days, grades }) {
+  if (!print) return {};                    // no prices for the print on screen: never draw another one's
   const d = (typeof getCollectrData === 'function') ? getCollectrData(card && card.i) : null;
   const hist = d && Array.isArray(d.price_history) ? d.price_history : [];
   if (!hist.length) return {};
@@ -10273,9 +10325,10 @@ const _collectrInFlight = new Set();
 // when actually looked at.
 function ensureCollectrData(card) {
   if (!card || !card.i) return;
-  if (getCollectrData(card.i) || _collectrInFlight.has(card.i)) return;
+  const have = getCollectrData(card.i), print = _marketPCVariant || 'unlimited';
+  if (_collectrInFlight.has(card.i) || (have && (print === 'unlimited' || card.sc !== 'base1' || card._crEarlyTried || collectrPrintFor(have, print)))) return;
   _collectrInFlight.add(card.i);
-  fetchCollectrData(card, { variant: (typeof _marketPCVariant !== 'undefined' && _marketPCVariant) || 'unlimited' })
+  fetchCollectrData(card, { variant: print })
     .catch(() => null)
     .finally(() => {
       _collectrInFlight.delete(card.i);
@@ -10309,6 +10362,9 @@ function ensureCollectrData(card) {
         // once the figure exists — otherwise the panel shows PriceCharting's
         // raw above a Collectr row quoting a different one.
         try { _refreshLiveHeadline(); } catch {}
+        // An early print's prices may only have come now, after the page fell back.
+        if (print !== 'unlimited' && print === _marketPCVariant) try { _syncPrintUI(print, card); } catch {}
+        try { renderCardPageHead(card); } catch {}
         try { renderHoldStrategy(card); } catch {}
       }
     });
@@ -10443,14 +10499,14 @@ function setupCollectr() {
     if (!selectedCard) return;
     const pid = productIdFrom(input.value || '');
     if (!pid) { if (status) status.textContent = 'that is not a Collectr product link'; return; }
-    setCollectrId(selectedCard.i, pid);
+    setCollectrId(selectedCard.i, pid); _crSetOwn(selectedCard.i, true);
     edit.style.display = 'none';
     renderCollectrRow();
     await doFetch(true);
   });
   if (rmB) rmB.addEventListener('click', () => {
     if (!selectedCard) return;
-    setCollectrId(selectedCard.i, null);
+    setCollectrId(selectedCard.i, null); _crSetOwn(selectedCard.i, false);
     edit.style.display = 'none';
     renderCollectrRow();
     try { renderHoldStrategy(selectedCard); } catch {}
@@ -13590,6 +13646,55 @@ function _ebayToGbp(amount, currency) {
   return null;
 }
 
+// ---- Raw by condition ----
+// The near mint price of a raw copy of this print. The headline raw price can be
+// one you typed, or an average of played copies, so it is not used. 0 when nothing says.
+function nearMintUSD(card, print = 'unlimited') {
+  if (!card) return 0;
+  if (print === 'unlimited') {
+    const live = livePrice && selectedCard && selectedCard.i === card.i ? livePrice : getCachedPrice(card.i);
+    if (live && live.tcgMarket > 0 && !live.tcgPriceIsManual) return live.tcgMarket;
+    const cat = _catalogueTcg(card.i);
+    if (cat) return cat.usd;
+  }
+  return _studyGradeUSD(card, 'raw', print) || collectrRawUSD(card, print) || 0;
+}
+const COND_NAME = { nm: 'Near mint', lp: 'Lightly played', mp: 'Moderately played', hp: 'Heavily played', dmg: 'Damaged' };
+const COND_LOOK = { nm: 'Clean', lp: 'Light edge wear', mp: 'Clear wear', hp: 'Creases, scuffs' };
+// Whole pounds from £10 up: an estimate has no pennies.
+const _condGbp = v => v >= 10 ? '£' + Math.round(v).toLocaleString('en-GB') : '£' + v.toFixed(2);
+// What each condition goes for in pounds, estimated from near mint by how old the
+// card is (Pickups.RAW_SHARE). Null when there is no near mint price or no date,
+// and under £3, where postage decides the price.
+function rawByCondition(card, print = 'unlimited') {
+  const nm = usdToGbp(nearMintUSD(card, print));
+  if (!(nm >= 3) || !_cardBasis(card).sc) return null;
+  const share = Pickups.rawShare(new Date().getFullYear() - cardAgeMonths(card) / 12);
+  const out = { nm: { gbp: nm, lo: nm, hi: nm }, any: nm * share.any };
+  for (const k of ['lp', 'mp', 'hp', 'dmg']) out[k] = { gbp: nm * share[k][0], lo: nm * share[k][1], hi: nm * share[k][2] };
+  return out;
+}
+const _condPay = (card, print, gbp) => greenPrice(card, 'raw', print, _lessPostage('raw', gbp)) || 0;
+
+// One line under the raw price, on every tab of the card page.
+function renderConditionLine(card) {
+  const host = $('cdPhCond');
+  if (!host) return;
+  const c = card && rawByCondition(card, _activePrintVariant || 'unlimited');
+  host.hidden = !c;
+  if (c) host.innerHTML = ['nm', 'lp', 'mp', 'hp'].map(k => `<span><i>${k.toUpperCase()}</i> ${k === 'nm' ? '' : '~'}${_condGbp(c[k].gbp)}</span>`).join('');
+}
+// The same with its spread and what to pay, on Strategy.
+function renderConditionTable(card) {
+  const host = $('cvConditions');
+  if (!host) return;
+  const print = _activePrintVariant || 'unlimited', c = card && rawByCondition(card, print);
+  host.innerHTML = !c ? '' : `<h4 class="bet-h">Raw by condition</h4><table class="ladder"><thead><tr><th>Condition</th><th>Price</th><th class="if-open">Usually</th><th>Pay up to</th></tr></thead><tbody>${
+    ['nm', 'lp', 'mp', 'hp'].map(k => { const pay = _condPay(card, print, c[k].gbp); return `<tr><td><span class="ladder-g">${COND_NAME[k]}</span><span class="cond-look if-open">${COND_LOOK[k]}</span></td>
+      <td>${k === 'nm' ? '' : '~'}${_condGbp(c[k].gbp)}</td><td class="if-open">${k === 'nm' ? '' : `${_condGbp(c[k].lo)} to ${_condGbp(c[k].hi)}`}</td><td>${pay > 0 ? _condGbp(pay) : '—'}</td></tr>`; }).join('')}</tbody></table>
+    <p class="rt-note">Near mint is what copies sell for. The rest are estimates, from what 131 cards of different ages are listed at in each condition: usually within 20% for LP, 25% for MP and 35% for HP.</p>`;
+}
+
 // The ceiling for a grade, rebuilt with the same helper the tiles use so the
 // panel and the tile can never quote different numbers.
 function ebayMaxBuyFor(card, gradeKey) {
@@ -13643,6 +13748,15 @@ function ebayDealVerdict(card, listing) {
     return { gradeKey, unpriceable: true,
       note: `No market price for ${gradeKey === 'raw' ? 'a raw copy' : gradeKey.toUpperCase().replace('PSA', 'PSA ')} of this card, so there is nothing to measure the listing against.` };
   }
+  // A raw copy is judged as the condition it claims, or as the usual raw copy of
+  // its age when it does not say.
+  let cond = '';
+  const byCond = gradeKey === 'raw' ? rawByCondition(card, mb.print) : null;
+  if (byCond) {
+    cond = Pickups.conditionOf(`${listing.title || ''} . ${listing.card_condition || ''} . ${listing.condition || ''}`);
+    mb.todayGBP = cond ? byCond[cond].gbp : byCond.any;
+    mb.maxBuyGBP = _condPay(card, mb.print, mb.todayGBP);
+  }
   // What leaves your account: the ask, the postage, and eBay's buyer fee.
   // eBay UK's Buy It Now price already has that fee in it: £312.70 is a £300 card.
   const feeGbp = listing.is_auction && typeof ebayBuyerFee === 'function' ? ebayBuyerFee(askGbp) : 0;
@@ -13663,7 +13777,7 @@ function ebayDealVerdict(card, listing) {
     gradeKey, askGbp, shipGbp: shipGbp || 0, feeGbp, allInGbp,
     maxBuyGBP: mb.maxBuyGBP, todayGBP: mb.todayGBP, roi: mb.roi,
     print: mb.print, priceFallback: !!mb.fallback, conf,
-    deltaPct, verdict, maxBidGbp, unpriceable: false,
+    deltaPct, verdict, maxBidGbp, unpriceable: false, ...(byCond ? { cond: cond || 'none' } : {}),
   };
 }
 
@@ -13707,7 +13821,7 @@ function _ebwVerdictHtml(v, listing) {
   }
   const m = _EBW_VERDICT[v.verdict] || _EBW_VERDICT.fair;
   const sign = v.deltaPct >= 0 ? '+' : '';
-  const gradeLbl = v.gradeKey === 'raw' ? 'Raw' : v.gradeKey.replace('psa', 'PSA ');
+  const gradeLbl = v.gradeKey === 'raw' ? (COND_NAME[v.cond] ? `Raw, ${COND_NAME[v.cond].toLowerCase()}` : 'Raw') : v.gradeKey.replace('psa', 'PSA ');
   const tl = _ebayTimeLeft(listing.end_time);
   const bid = (listing.is_auction && v.maxBidGbp > 0)
     ? `<div class="ebw-maxbid">
@@ -13730,6 +13844,8 @@ function _ebwVerdictHtml(v, listing) {
       · ceiling ${fmtGBPDirect(v.maxBuyGBP)}${
         v.print && v.print !== 'unlimited' ? ` (${v.print === '1sted' ? '1st Edition' : 'Shadowless'})` : ''}
     </div>
+    ${v.cond ? `<div class="ebw-note">${v.cond === 'none' ? `No condition given, so judged as the usual raw copy at ${_condGbp(v.todayGBP)}. Check the photos.`
+      : v.cond === 'nm' ? `Near mint copies sell for ${_condGbp(v.todayGBP)}. Sellers often round up, so check the corners.` : `${COND_NAME[v.cond]} copies go for about ${_condGbp(v.todayGBP)}.`}</div>` : ''}
     ${bid}
     ${listing.variation_note ? `<div class="ebw-note">${esc(listing.variation_note)}</div>` : ''}`;
 }
@@ -15570,8 +15686,11 @@ async function fetchGradeDeals(card, g, workerUrl, required, fxUsdToGbp, fxEurTo
     // Re-score each deal against the true fair value (the worker's spread/signal
     // was relative to the inflated scan cap). Adds 5yr ROI projection and
     // low/medium/high risk band based on % over fair + hold economics.
+    // A raw listing is measured against the condition it claims.
+    const byCond = g.workerGrade === 'raw' ? rawByCondition(card, _activePrintVariant || 'unlimited') : null;
+    const fairFor = d => { const k = byCond && Pickups.conditionOf(`${d.title || ''} . ${d.condition || ''}`); return k ? byCond[k].gbp : fairValueGBP; };
     deals = deals.map(d => {
-      const sc = mktScoreDeal(d, card, g.workerGrade, fairValueGBP, fxUsdToGbp);
+      const sc = mktScoreDeal(d, card, g.workerGrade, fairFor(d), fxUsdToGbp);
       return { ...d, spreadPct: sc.spreadPct, signal: sc.signal, overPct: sc.overPct, roi5: sc.roi5, risk: sc.risk };
     });
     // Sort by spread — best value deals first, then mediums, then high-risk
@@ -15594,7 +15713,7 @@ async function fetchGradeDeals(card, g, workerUrl, required, fxUsdToGbp, fxEurTo
     // Re-score claimed listings against this card's fair value too, so the
     // 5yr ROI + risk pill render consistently across moved-in and native deals.
     claimed = claimed.map(rec => {
-      const sc = mktScoreDeal(rec, card, g.workerGrade, fairValueGBP, fxUsdToGbp);
+      const sc = mktScoreDeal(rec, card, g.workerGrade, fairFor(rec), fxUsdToGbp);
       return { ...rec, spreadPct: sc.spreadPct, signal: sc.signal, overPct: sc.overPct, roi5: sc.roi5, risk: sc.risk };
     });
     // Deduplicate — in the rare case the worker also returned a claimed URL,
@@ -22725,6 +22844,7 @@ const SYNC_KEYS = [
   'pkm-ace-prices-v1',           // ACE Grading sold prices by grade per card
   'pkm-vintage-v1',              // Vintage page targets (WOTC-era PSA hunt list)
   'pkm-price-seen-v1',           // Ever-fetched card IDs (persists across cache evictions)
+  'pkm-collectr-own-v1',         // cards whose Collectr link you pasted yourself
   'pkm-collectr-ids-v1',         // Collectr product id per card (resolution is free; keep it)
   'pkm-ebay-watch-v1',           // eBay listings being watched, with their last priced state
 ];
@@ -26177,6 +26297,7 @@ async function _showCardAiOverlay(card) {
   const budget    = getMaxBudgetGBP();
 
   // Grade ladder (GBP)
+  const _cond = rawByCondition(card, _activePrintVariant || 'unlimited');
   const f = v => v > 0 ? fmtGBPDirect(v) : null;
   const gradePrices = {};
   if (anchor.usd > 0) {
@@ -26194,6 +26315,7 @@ async function _showCardAiOverlay(card) {
     set_age_months:     ageMonths,
     ...(gemRate && { gem_rate_psa10: gemRate }),
     raw_market_price_gbp:  f(rawGBP)   || 'no data',
+    ...(_cond && { raw_by_condition_gbp: { near_mint: f(_cond.nm.gbp), lightly_played_estimate: f(_cond.lp.gbp), moderately_played_estimate: f(_cond.mp.gbp), heavily_played_estimate: f(_cond.hp.gbp) } }),
     model_fair_value_gbp:  f(modelGBP) || 'no data',
     ...(Object.keys(gradePrices).length && { psa_grade_prices_gbp: gradePrices }),
     hold_strategy_signal:  sig?.signal   || 'HOLD',

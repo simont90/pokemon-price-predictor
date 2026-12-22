@@ -461,6 +461,8 @@ async function handleEbayItem(request, env, url) {
     url: d.itemWebUrl || raw,
     image: d.image?.imageUrl || d.thumbnailImages?.[0]?.imageUrl || null,
     condition: d.condition || null,
+    // eBay's own condition for a raw trading card: "Lightly played (Excellent)" and so on.
+    card_condition: ((d.conditionDescriptors || []).flatMap(x => (x.values || []).map(v => v.content)).filter(Boolean).join(', ')) || null,
     seller: d.seller?.username || null,
     seller_feedback_pct: _num(d.seller?.feedbackPercentage),
     seller_feedback_score: d.seller?.feedbackScore ?? null,
@@ -2933,15 +2935,15 @@ async function _collectrFetchText(url) {
 
 // name (lowercased, punctuation stripped) -> groupId
 async function collectrSetIndex(env) {
-  const key = 'collectr:setindex';
+  const key = 'collectr:setindex:v2';   // v2: whole names, not cut at the first "&"
   if (env.SYNC_KV) {
     try { const hit = await env.SYNC_KV.get(key); if (hit) return JSON.parse(hit); } catch (e) {}
   }
   const html = await _collectrFetchText(`${COLLECTR_SITE}/sets/category/${COLLECTR_POKEMON_CATEGORY}`);
   const out = {};
-  const re = /group_id..:..(\d+)[^}]{0,200}?group_name..:..([^\\"]{1,60})/g;
+  const re = /group_id..:..(\d+)[^}]{0,200}?group_name..:..([^"]{1,80}?)\\*"/g;
   let m;
-  while ((m = re.exec(html))) out[_collectrNorm(m[2])] = m[1];
+  while ((m = re.exec(html))) out[_collectrNorm(m[2].replace(/\\+u0026/g, ' '))] = m[1];
   if (env.SYNC_KV && Object.keys(out).length) {
     try { await env.SYNC_KV.put(key, JSON.stringify(out), { expirationTtl: COLLECTR_MAP_TTL }); } catch (e) {}
   }
@@ -2949,7 +2951,26 @@ async function collectrSetIndex(env) {
 }
 
 function _collectrNorm(s) {
-  return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+// Collectr's name for one of our sets, out of its index. Whole names only: taking the
+// first name that merely started the same way gave Base Set the prices of Base Set 2,
+// Team Rocket those of EX Team Rocket Returns, and Dragon those of Dragon Majesty.
+// Null when nothing fits, because no price beats another card's.
+const COLLECTR_SET_NAMES = {
+  '151': 'sv 151', 'scarlet violet black star promos': 'scarlet violet promo', 'swsh black star promos': 'sword shield promo', 'sm black star promos': 'sun moon promo', 'wizards black star promos': 'wotc promo', 'hs undaunted': 'undaunted', 'hs triumphant': 'triumphant', 'hs unleashed': 'unleashed',
+  'expedition base set': 'expedition', 'arceus': 'platinum arceus', 'pokemon rumble': 'rumble', 'hgss black star promos': 'hgss promos', 'bw black star promos': 'black and white promos',
+  'dp black star promos': 'diamond and pearl promos', 'xy black star promos': 'xy promos', 'black white': 'black and white', 'diamond pearl': 'diamond and pearl', 'mcdonald s collection 2021': 'mcdonald s 25th anniversary promos',
+};
+function collectrSetName(index, setName, variant) {
+  const want = _collectrNorm(setName), has = n => (index[n] ? n : null);
+  if (want === 'base') {
+    const early = variant === '1sted' || variant === 'shadowless';
+    return Object.keys(index).find(n => /^base set\b/.test(n) && (early ? /1st edition|shadowless/ : /unlimited/).test(n)) || null;
+  }
+  const mc = want.match(/^mcdonald s collection (\d{4})$/);
+  return has(COLLECTR_SET_NAMES[want]) || has(want) || has('ex ' + want) || has(want.replace(/^ex /, '')) || has(want + ' base set') || has(want + ' unlimited') || (mc && has('mcdonald s promos ' + mc[1])) || null;
 }
 
 // The set page is server-rendered, so reading it costs nothing — no parse.bot
@@ -3039,22 +3060,8 @@ function _collectrPickPrint(prints, variant) {
 async function collectrResolve(env, setName, cardNumber, variant) {
   if (!setName || !cardNumber) return null;
   const index = await collectrSetIndex(env);
-  const want = _collectrNorm(setName);
-  // Collectr prefixes the whole EX era: our "Legend Maker" is their "EX Legend
-  // Maker", and matching only forward prefixes missed every set in it. Compare
-  // with the era word stripped from either side.
-  const bare = t => t.replace(/^ex\s+/, '');
-  const wantBare = bare(want);
-  const candidates = Object.keys(index).filter(n => {
-    const nb = bare(n);
-    return n === want || n.startsWith(want + ' ') || n === want + ' unlimited'
-        || nb === wantBare || nb.startsWith(wantBare + ' ') || nb === wantBare + ' unlimited';
-  });
-  if (!candidates.length) return null;
-
-  const wantsEarly = variant === '1sted' || variant === 'shadowless';
-  const pick = candidates.find(n => wantsEarly ? /1st edition|shadowless/.test(n) : !/1st edition|shadowless/.test(n))
-            || candidates[0];
+  const pick = collectrSetName(index, setName, variant);
+  if (!pick) return null;
   const groupId = index[pick];
   const cards = await collectrSetCards(env, groupId);
   const num = String(cardNumber).trim().split('/')[0].replace(/^0+(?=\d)/, '');
@@ -3279,7 +3286,7 @@ async function handleCollectrFind(request, env, url) {
   const cardId  = (url.searchParams.get('cardId') || '').trim();
   if (!setName || !cardName) return _jsonResp(400, { error: 'set and name are required.' }, ch);
 
-  const idKey = cardId ? `collectr:pid:${cardId}` : null;
+  const idKey = cardId ? `collectr:pid:v2:${cardId}` : null;
   if (idKey && env.SYNC_KV) {
     try {
       const hit = await env.SYNC_KV.get(idKey);
@@ -3292,7 +3299,7 @@ async function handleCollectrFind(request, env, url) {
   // ?refresh=1 ignores it. A miss recorded while the resolver was broken would
   // otherwise lock the card out for a day after the fix, with nothing to clear
   // it — which is exactly what happened while this was being built.
-  const missKey = cardId ? `collectr:findmiss:${cardId}` : null;
+  const missKey = cardId ? `collectr:findmiss:v2:${cardId}` : null;
   const skipMiss = url.searchParams.get('refresh') === '1';
   if (missKey && env.SYNC_KV && !skipMiss) {
     try { if (await env.SYNC_KV.get(missKey)) return _jsonResp(200, { found: false, reason: 'recent_miss' }, ch); } catch (e) {}
@@ -3301,12 +3308,7 @@ async function handleCollectrFind(request, env, url) {
   let groupId = null;
   try {
     const index = await collectrSetIndex(env);
-    const bare = t => t.replace(/^ex\s+/, '');
-    const want = _collectrNorm(setName), wantBare = bare(want);
-    const hit = Object.keys(index).find(n => {
-      const nb = bare(n);
-      return n === want || n.startsWith(want + ' ') || nb === wantBare || nb.startsWith(wantBare + ' ');
-    });
+    const hit = collectrSetName(index, setName, 'unlimited');
     if (hit) groupId = index[hit];
   } catch (e) {}
   if (!groupId) return _jsonResp(200, { found: false, reason: 'set_not_on_collectr' }, ch);
@@ -3365,7 +3367,7 @@ async function handleCollectr(request, env, url) {
   }
 
   // A resolved id is permanent, so it is worth a lookup of its own first.
-  const idKey = cardId ? `collectr:pid:${cardId}` : null;
+  const idKey = cardId ? `collectr:pid:v2:${cardId}` : null;
   if (!productId && idKey && env.SYNC_KV) {
     try { productId = (await env.SYNC_KV.get(idKey)) || ''; } catch (e) {}
   }
@@ -3383,6 +3385,8 @@ async function handleCollectr(request, env, url) {
   if (setName && cardNo) {
     try {
       resolved = await collectrResolve(env, setName, cardNo, variant);
+      // The caller's number is exact. Facts about any other product are not this card's.
+      if (resolved && productId && resolved.productId !== productId) resolved = null;
       if (resolved && !productId) {
         productId = resolved.productId;
         if (idKey && env.SYNC_KV) { try { await env.SYNC_KV.put(idKey, productId); } catch (e) {} }
@@ -3396,12 +3400,7 @@ async function handleCollectr(request, env, url) {
     let setUrl = null, setLabel = null;
     try {
       const index = await collectrSetIndex(env);
-      const bare = t => t.replace(/^ex\s+/, '');
-      const want = _collectrNorm(setName), wantBare = bare(want);
-      const hit = Object.keys(index).find(n => {
-        const nb = bare(n);
-        return n === want || n.startsWith(want + ' ') || nb === wantBare || nb.startsWith(wantBare + ' ');
-      });
+      const hit = collectrSetName(index, setName, variant);
       if (hit) {
         setLabel = hit;
         setUrl = `${COLLECTR_SITE}/sets/category/${COLLECTR_POKEMON_CATEGORY}/x?groupId=${encodeURIComponent(index[hit])}&cardType=cards`;
@@ -3948,6 +3947,8 @@ function _cleanHunts(list) {
     }
     const o = { i: str(h.i, 60), n: str(h.n, 80), s: str(h.s, 80), cn: str(h.cn, 12), ct: num(h.ct), y: num(h.y), lang: str(h.lang || 'EN', 4), a: h.a ? 1 : 0, p };
     if (h.w) o.w = 1;
+    if (num(h.c) > 0) o.c = Math.round(num(h.c));
+    if (num(h.e) > 0) o.e = Math.round(num(h.e));
     if (Array.isArray(h.t) && num(h.t[2]) > 0) o.t = [str(h.t[0], 6), str(h.t[1], 12), num(h.t[2])];
     out.push(o);
   }
@@ -4032,7 +4033,10 @@ async function _freshRate(env, h, key, print, fx) {
   if (!env.COLLECTR_TOKEN) return null;
   const u = new URL('https://worker/collectr');
   u.searchParams.set('cardId', h.i); u.searchParams.set('set', h.s); u.searchParams.set('number', h.cn); u.searchParams.set('variant', print);
-  const pid = await env.SYNC_KV.get(`collectr:pid:${h.i}`).catch(() => null);
+  // The phone sends the exact product numbers (`e` is Base Set's early prints).
+  const own = (print !== 'unlimited' && h.e) || h.c;
+  const pid = own ? String(own) : await env.SYNC_KV.get(`collectr:pid:v2:${h.i}`).catch(() => null);
+  if (own) u.searchParams.set('productId', pid);
   const have = pid && await env.SYNC_KV.get(`collectr:data:v2:${pid}`).catch(() => null);
   if (!have && !(await _spend(env, 'rate'))) return null;
   try {

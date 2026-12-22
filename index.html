@@ -25,9 +25,9 @@
   <link rel="preload" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" as="style" onload="this.onload=null;this.rel='stylesheet'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"></noscript>
   <!-- Preload large data files so they start downloading during head parse -->
-  <link rel="preload" href="data/cards-db.js?v=20261222j" as="script">
-  <link rel="preload" href="data/sets-db.js?v=20261222j" as="script">
-  <link rel="stylesheet" href="style.css?v=20261222j">
+  <link rel="preload" href="data/cards-db.js?v=20261222k" as="script">
+  <link rel="preload" href="data/sets-db.js?v=20261222k" as="script">
+  <link rel="stylesheet" href="style.css?v=20261222k">
 </head>
 <body>
   <!-- PWA navigation bar — only visible when running as installed standalone app.
@@ -734,6 +734,7 @@
               <div class="jp-name-subtitle" id="cardNameJp" style="display:none"></div>
               <div class="cv-sub"><button type="button" class="cd-ph-set" id="cdPhSet"></button><span class="cd-ph-meta" id="cdPhMeta"></span></div>
               <div class="cv-foot"><div class="cv-price"><span class="cd-ph-price" id="cdPhPrice">—</span><span class="cd-ph-delta" id="cdPhDelta"></span></div><div class="cd-ph-prints" id="cdPhPrints"></div></div>
+              <div class="cv-cond" id="cdPhCond" aria-label="Raw price by condition, estimated from near mint" hidden></div>
             </div>
           </div>
           <!-- The decision: verdict, what to pay, and your target. Filled by renderCardDecision() -->
@@ -1201,7 +1202,7 @@
 
 
         <!-- The bet: score, reward, risk, how each is worked out. Filled by renderOddsBlock() -->
-        <section class="cv-bet" data-tab-group="strategy"><div class="odds-block" id="oddsBlock"></div></section>
+        <section class="cv-bet" data-tab-group="strategy"><div class="odds-block" id="oddsBlock"></div><div class="cond-table" id="cvConditions"></div></section>
 
         <!-- Hold Strategy · Raw vs Graded -->
         <section class="card hold-card" id="holdStrategySection" data-tab-group="strategy" style="display:none">
@@ -2392,10 +2393,10 @@
     </div>
   </div>
 
-  <script src="data/cards-db.js?v=20261222j"></script>
-  <script src="data/sets-db.js?v=20261222j"></script>
-  <script src="data/vintage-peers.js?v=20261222j"></script>
-  <script src="data/pokedex-db.js?v=20261222j"></script>
+  <script src="data/cards-db.js?v=20261222k"></script>
+  <script src="data/sets-db.js?v=20261222k"></script>
+  <script src="data/vintage-peers.js?v=20261222k"></script>
+  <script src="data/pokedex-db.js?v=20261222k"></script>
   <!-- Snapshot modal — screenshot-ready card summary -->
   <div class="snapshot-modal" id="snapshotModal" style="display:none" role="dialog" aria-modal="true" aria-label="Card snapshot">
     <div class="snapshot-backdrop" id="snapshotBackdrop"></div>
@@ -2409,8 +2410,8 @@
     </div>
   </div>
 
-  <script src="pickups.js?v=20261222j"></script>
-  <script src="app.js?v=20261222j"></script>
+  <script src="pickups.js?v=20261222k"></script>
+  <script src="app.js?v=20261222k"></script>
   <script>
     if ('serviceWorker' in navigator) {
       // Defer SW registration until page is fully loaded to avoid competing

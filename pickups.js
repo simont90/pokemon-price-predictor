@@ -426,6 +426,36 @@ function assess(l, ref = {}, { now = Date.now(), off: want = RULES.off } = {}) {
 }
 
 // =============================================================
+// Raw cards by condition: near mint is known, the rest is a share of it
+// =============================================================
+// Asking prices of the same card in different stated conditions, 131 cards on
+// eBay UK and US, 22/12/2026, against TCGplayer's near mint price. Each is the
+// middle card, then the middle half of cards. `any` is what raw copies of every
+// condition sold for on PriceCharting. On cards left out of the sum the usual
+// miss was 19% for LP, 24% for MP and 34% for HP. New cards turn up heavily
+// played too rarely to measure, so that one leans on the older cards.
+const RAW_SHARE = [
+  { from: 2020, lp: [0.95, 0.90, 1], mp: [0.75, 0.67, 0.82], hp: [0.55, 0.42, 0.68], dmg: [0.40, 0.30, 0.52], any: 0.95 },
+  { from: 2002, lp: [0.73, 0.62, 0.90], mp: [0.60, 0.50, 0.75], hp: [0.40, 0.28, 0.58], dmg: [0.38, 0.30, 0.50], any: 0.73 },
+  { from: 0, lp: [0.72, 0.64, 0.88], mp: [0.55, 0.46, 0.67], hp: [0.42, 0.33, 0.54], dmg: [0.35, 0.29, 0.45], any: 0.53 },
+];
+const rawShare = year => RAW_SHARE.find(x => year >= x.from) || RAW_SHARE[2];
+
+// The condition a raw listing claims: nm, lp, mp, hp, dmg, or '' when it does not
+// say. A split claim ("NM/LP") counts as the lower one, because sellers round up.
+// HP is also hit points, on every card, so "80 HP" and "HP280" are not a claim.
+function conditionOf(text) {
+  const t = ' ' + String(text || '') + ' ';
+  if (/\bdmg\b|\bdamaged?\b|\bpoor\b|\bcreased?\b/i.test(t) && !/no (creases?|damage)|not damaged|heavily played/i.test(t)) return 'dmg';
+  if (/heav(il)?y[ -]*play/i.test(t) || /\b(MP|LP) ?[\/-] ?HP\b/.test(t) || (/(^|[^\w])HP([^\w]|$)/.test(t) && !/\d\s*HP\b|\bHP\s*:?\s*\d/i.test(t))) return 'hp';
+  if (/\bMP\b|moderate(ly)?[ -]*play|\bvery good\b|\bgood condition\b|\bwell played\b/i.test(t)) return 'mp';
+  if (/\bLP\b|light(ly)?[ -]*play|\bexcellent\b/i.test(t)) return 'lp';
+  if (/\bplayed\b/i.test(t) && !/\bun ?played\b|\b(never|not) played\b/i.test(t)) return 'mp';
+  if (/\bNM\b|near ?mint|\bmint\b|pack ?fresh|\bunplayed\b/i.test(t)) return 'nm';
+  return '';
+}
+
+// =============================================================
 // Track record: tips on paper, settled later
 // =============================================================
 // A tip: { id, g, print, pay, line, p, ts }. `now` is what the card sells for
@@ -448,5 +478,5 @@ function record(tips, priceNow, now = Date.now()) {
   return out;
 }
 
-root.Pickups = { rateFrom, FIRST_YEAR, BY_YEAR, BY_HOLD, SELL_FEE, RULES, SETTLE_DAYS, phi, groupOf, punt, WEIGH, LADDER, cheapness, signals, jump, HITS, BANDS, bandOf, confidence, payFor, HEDGE, together, gradeOf, identify, labelCheck, landed, assess, record };
+root.Pickups = { RAW_SHARE, rawShare, conditionOf, rateFrom, FIRST_YEAR, BY_YEAR, BY_HOLD, SELL_FEE, RULES, SETTLE_DAYS, phi, groupOf, punt, WEIGH, LADDER, cheapness, signals, jump, HITS, BANDS, bandOf, confidence, payFor, HEDGE, together, gradeOf, identify, labelCheck, landed, assess, record };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

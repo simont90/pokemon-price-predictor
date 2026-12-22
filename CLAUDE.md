@@ -135,6 +135,7 @@ index.html              # All UI scaffolding. Bumps cache buster in two places.
 app.js                  # ~25k lines, monolithic. All app logic, sync, MCP-irrelevant.
 style.css               # Single stylesheet, ~13k lines. The Dec 2026 layer at the end wins.
 data/cards-db.js        # 26k+ Pokémon cards (EN + JP), static.
+data/product-ids.json   # TCGplayer/Collectr product number per English card. Loaded when first needed.
 data/sets-db.js         # Set metadata (release date, pack counts, etc.).
 data/pokedex-db.js      # National Pokédex: normalised species name (EN + JP) → dex number.
 data/vintage-peers.js   # What 41 studied slabs and 393 raw holos did, rounded. The card comparisons and the graph.
@@ -315,16 +316,26 @@ The worker is a single file: `worker-paste-this.js` in this repo. To change it:
   - Collectr splits Base Set into two groups — "Base Set (Unlimited)" (604) and
     "Base Set (1st Edition & Shadowless)" (1663) — so the selected print picks
     the group.
-  - **Collectr leads on graded; PriceCharting leads on raw.** The split is
-    deliberate. Collectr's ungraded figure is not the number Collectr's own page
-    shows: on Cosmic Eclipse Pikachu 241 the API returns $216.55 while the site
-    displays £107.45. Every PSA grade matched exactly through the same
-    conversion, so it is that one field rather than currency or staleness, and
-    the API series climbs about a percent a day — the shape of an average, not
-    of sales. Collectr still fills in raw when nothing else has a price.
-    Do not restore Collectr as the raw lead on the Fossil Gengar argument
-    ($211 against a blended $353): the direction is not consistent, and there it
-    was the low reading while here it is the high one.
+  - **Ask for a card by its product number, never by set name.** Collectr numbers its
+    products as TCGplayer does (265 of 265 checked, 22/12/2026), and
+    `data/product-ids.json` holds the number of every English card, written by the
+    price tool. `fetchCollectrData` uses it; `early` in that file is Base Set's 1st
+    Edition and Shadowless product, the only set where those are a product of their
+    own (`_addEarlyPrints` merges it in). Matching names by prefix gave Base Set the
+    prices of **Base Set 2** (Charizard read £400 against £806), Team Rocket those of EX
+    Team Rocket Returns, and so on for 16 sets, and it fed the graph, the ladder, the
+    watchlist and the alerts. `collectrSetName()` in the worker now takes whole names
+    only; `test-collectr-sets.mjs` has every pair that was wrong.
+    `repairCollectrIds()` corrects ids already saved or synced, once a visit, and leaves
+    links the owner pasted (`pkm-collectr-own-v1`). Japanese numbers could not be
+    checked, so those cards still go by name or pasted link.
+  - **Collectr leads on graded. Raw is TCGplayer's near mint price** (`_rawOf`), at the
+    top of the page, in the ladder and on the watchlist. Collectr's raw series is the
+    same figure, so the graph ends where the headline is. PriceCharting's raw average
+    mixes in played copies and only fills gaps; do not blend it back in, because the
+    result matches nothing else on the page.
+  - The graph draws the print on screen or nothing (`_phSeries`). It used to draw every
+    print when the chosen one was missing.
   - **"Not on PriceCharting" has to hold everywhere, not just at the lookup.**
     `pcIsUnavailable()` is the single question; `getCurrentPrice`,
     `getPsa10Anchor` and the PC row all ask it. Setting the flag only blocked
@@ -461,6 +472,7 @@ Known synced keys:
 - `pkm-pickups-log-v1` — every pickup called: price asked, going rate, odds, date. The track record.
 - `pkm-vintage-v1` — Vintage page targets: `{ targets: { cardId: { grade, owned } } }` (WOTC-era PSA hunt list).
 - `pkm-taste-recos-v1` — taste engine auto-adds: `{ cardId: { score, ts } }` — searched cards scoring ≥70 that joined the home recommendations.
+- `pkm-collectr-own-v1` — cards whose Collectr link the owner pasted; never auto-corrected.
 - `pkm-psa-links-v1` — pinned PSA reference page per card: `{ cardId: { url, ts } }`.
 
 Excluded from sync (device-local):
@@ -901,6 +913,15 @@ sale. Read the big movers it prints before publishing.
 - **PSA 10 prices (`t`) have no free bulk source.** 1,521 came from the worker's own
   stored rows (July to December 2026), the rest are from about March 2026. Do not
   scale them by the raw move: tested, it was no closer than leaving them.
+
+**Raw by condition (NM, LP, MP, HP).** `Pickups.RAW_SHARE` holds what each condition is
+worth as a share of near mint, by the card's age, and `rawByCondition()` applies it:
+one line under the raw price on every card, a table on Strategy, and the price a raw
+listing is judged against (`conditionOf()` reads the seller's claim; no claim means the
+usual raw copy of that age). Measured on 131 cards' asking prices on eBay, 22/12/2026.
+On cards left out it was typically 19% off for LP, 24% for MP and 34% for HP, so they
+are always marked `~`. HP on cards since 2020 is a guess: too few turn up. Nothing is shown under
+£3, or for a card with no date. A bare "HP" next to a number is hit points.
 
 **The newest price wins, wherever it came from.** pokemontcg.io's TCGplayer prices
 stopped in October 2026, and PriceCharting has refused the worker (403) since about

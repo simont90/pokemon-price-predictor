@@ -13,13 +13,17 @@
 // A card is matched by set, number AND name. Which print counts is decided once,
 // in mainPrint(): the ordinary one. The first import took whichever came first,
 // so thousands of cards carried their reverse holo or 1st Edition price.
+//
+// Each card's product number is written to data/product-ids.json at the same time:
+// Collectr uses the same numbers, so its prices and graphs are asked for by number.
+// English cards only: Collectr's Japanese numbers could not be checked.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DB = path.join(ROOT, 'data/cards-db.js');
+const DB = path.join(ROOT, 'data/cards-db.js'), IDS = path.join(ROOT, 'data/product-ids.json');
 const API = 'https://tcgcsv.com';
 const args = process.argv.slice(2), dry = args.includes('--dry');
 const opt = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : ''; };
@@ -108,6 +112,7 @@ async function main() {
 
   const fill = opt('--fill') ? JSON.parse(fs.readFileSync(opt('--fill'), 'utf8')) : {};
   const n = { cards: 0, matched: 0, fresh: 0, filled: 0, kept: 0, none: 0, psa10: 0, stale10: 0 }, moves = [], missing = {}, unsold = [], glitch = [];
+  const ids = { asOf, sets: {}, early: {} };
   for (const s of sets.values()) {
     const find = (g, r) => ((shelf[g] || {})[num(r[7] || r[6])] || []).filter(p => alike(r[1], p.name) >= .5);
     let from;
@@ -128,7 +133,10 @@ async function main() {
         if (list.length) { const top = Math.max(...list.map(p => alike(r[1], p.name))); hit = ordinary(list.filter(p => alike(r[1], p.name) >= top - .001)); break; }
       }
       const was = r[8], got = hit && mainPrint(hit.prints, hit.rarity || db.rars[r[4]]), f = typeof fill[r[0]] === 'number' ? { p: fill[r[0]] } : fill[r[0]] || {};
-      if (hit) n.matched++; else (missing[s.name] = missing[s.name] || []).push(`${r[1]} ${r[7]}`);
+      if (hit) { n.matched++; if (s.cat === 3) (ids.sets[s.code] = ids.sets[s.code] || {})[r[0].slice(s.code.length + 1)] = hit.id; }
+      // Base Set is the one set whose 1st Edition and Shadowless copies are a product of their own.
+      if (s.code === 'base1') { const e = find(1663, r); if (e.length) ids.early[r[0]] = ordinary(e).id; }
+      if (!hit) (missing[s.name] = missing[s.name] || []).push(`${r[1]} ${r[7]}`);
       let now = got ? got.usd : 0;
       // A stray sale can leave the market price at a dollar while the cheapest copy is
       // listed at hundreds. One silly listing is common, so our last price must agree too.
@@ -156,6 +164,7 @@ async function main() {
   // Same shape as before, with the date first so a glance at the file shows its age.
   const { v, count, asOf: d, ...rest } = db;
   fs.writeFileSync(DB, 'const CARD_DB_RAW=' + JSON.stringify({ v, count, asOf: d, ...rest }) + ';' + (/\n$/.test(text) ? '\n' : ''));
-  console.log('Wrote data/cards-db.js. Bump the cache buster in index.html.');
+  fs.writeFileSync(IDS, JSON.stringify(ids) + '\n');
+  console.log('Wrote data/cards-db.js and data/product-ids.json. Bump the cache buster in index.html.');
 }
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(e => { console.error('Stopped, nothing written:', e.message); process.exit(1); });

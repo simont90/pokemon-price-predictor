@@ -1,6 +1,6 @@
 // The pickup rules, on real listings found in December 2026.  node test-pickups.mjs
 import './pickups.js';
-const { identify, labelCheck, landed, assess, punt, confidence, payFor, cheapness, together, bandOf, HITS, record, RULES } = globalThis.Pickups;
+const { identify, labelCheck, landed, assess, punt, confidence, payFor, cheapness, together, bandOf, HITS, record, RULES, conditionOf, rawShare, RAW_SHARE } = globalThis.Pickups;
 
 let ok = 0, bad = 0;
 const t = (name, pass, got) => { pass ? ok++ : bad++; console.log(`${pass ? 'ok  ' : 'FAIL'} ${name}${pass ? '' : ' → ' + JSON.stringify(got)}`); };
@@ -118,6 +118,18 @@ const rec = record(tips, x => x.v, now);
 t('only tips a month old are settled', rec.tips === 4 && rec.settled === 3);
 t('strike rate, beating the line and the return', rec.wins === 2 && rec.beat === 1 && near(rec.ret, .125, .001) && near(rec.said, .7), rec);
 t('rules are the ones the text quotes', RULES.off === .2 && RULES.soldDays === 45);
+
+// ---- Raw cards by condition ----
+for (const [title, want] of [
+  ['Pokemon Gengar 5/62 Fossil Holo LP', 'lp'], ['Gengar 5/62 Fossil NM/LP WOTC', 'lp'], ['Gengar Fossil 5/62 LP/MP Holo', 'mp'], ['Charizard 4/102 MP-HP Base Set', 'hp'],
+  ['Mewtwo 10/102 Heavily Played Base Set', 'hp'], ['Ninetales 12/102 Base Set Holo HP', 'hp'], ['Machamp 8/102 100 HP Holo Base', ''], ["Team Rocket's Mewtwo ex 081/182 HP280", ''],
+  ['Pikachu 58/102 HP: 40 near mint', 'nm'], ['Blastoise 2/102 Near Mint Base Set', 'nm'], ['Dark Raichu 83/82 Moderately Played', 'mp'], ['Venusaur 15/102 played condition', 'mp'],
+  ['Alakazam 1/102 never played pack fresh', 'nm'], ['Zapdos 15/62 creased', 'dmg'], ['Zapdos 15/62 no creases LP', 'lp'], ['Lugia 9/111 damaged', 'dmg'], ['Charizard ex 199/165 SIR', ''],
+  ['. Heavily played (Poor) . Ungraded', 'hp'], ['. Lightly played (Excellent) . Ungraded', 'lp'], ['. Moderately played (Very good) . Ungraded', 'mp'], ['. Near mint or better . Ungraded', 'nm'],
+]) t(`condition: ${title}`, conditionOf(title) === want, conditionOf(title));
+t('an old card uses the old shares, a new one the new', rawShare(1999.8) === RAW_SHARE[2] && rawShare(2006) === RAW_SHARE[1] && rawShare(2023.7) === RAW_SHARE[0]);
+t('worse condition is never worth more, and each sits inside its spread', RAW_SHARE.every(r => 1 >= r.lp[0] && r.lp[0] > r.mp[0] && r.mp[0] > r.hp[0] && r.hp[0] > r.dmg[0]
+  && ['lp', 'mp', 'hp', 'dmg'].every(k => r[k][1] < r[k][0] && r[k][0] < r[k][2] || r[k][0] === 0.95)));
 
 console.log(`\n${ok} passed, ${bad} failed`);
 if (bad) process.exit(1);

@@ -121,7 +121,7 @@ const start = async (o = {}, body = {}) => { Object.assign(net, { pushes: [], ai
   net.labels = {}; x = await start({}, { hunts: old }); await x.W.handleAlertScan(x.env, at);
   t('an old price is not enough by itself', net.pushes.length === 0);
   x = await start({}, { hunts: old });
-  x.env.SYNC_KV.m.set('collectr:pid:base5-1', '555');
+  x.env.SYNC_KV.m.set('collectr:pid:v2:base5-1', '555');
   x.env.SYNC_KV.m.set('collectr:data:v2:555', JSON.stringify({ found: true, priced: true, product_id: '555', prints: { 'Unlimited Holofoil': { psa10: 4629 } }, price_history: Array.from({ length: 20 }, (_, i) => ({ date: new Date(at - i * 4 * DAY).toISOString(), print: 'Unlimited Holofoil', grade: 'psa10', price: 4629 + (i % 2) * 90 })) }));
   net.labels = { [ALAK.id]: lab({ number: '1', name: 'DARK ALAKAZAM' }) };
   await x.W.handleAlertScan(x.env, at);
