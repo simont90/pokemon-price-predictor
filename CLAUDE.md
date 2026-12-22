@@ -288,6 +288,15 @@ The worker is a single file: `worker-paste-this.js` in this repo. To change it:
     `wrangler.toml` (Cloudflare Browser Rendering; free tier is 10 min/day).
     `@cloudflare/puppeteer` is the only npm dependency and is worker-only — the
     web app stays build-free and no bundler touches `app.js`.
+    - **`@cloudflare/puppeteer` is 3.x (Dec 2026).** 1.x brought a browser
+      downloader with it, and that is where the `npm audit` warnings came from.
+      3.x works on the `compatibility_date` in `wrangler.toml` as it stands; only
+      its options that write files need a later one. `wrangler deploy --dry-run`
+      never opens a browser, so check an upgrade with a real lookup.
+    - Passing `setUserAgent` a plain string is deprecated (the new form is
+      `{ userAgent }`) but still works in 3.x. The call sits in a silent
+      `try/catch`, so if a later major drops the string, the user agent goes
+      missing with no error. Check it first on the next major.
     - **Set a real user agent.** Collectr's data layer sits behind CloudFront
       bot protection and the default headless fingerprint trips it: the shell
       renders, the heading reads "Find a Product in Search" with no set name,

@@ -3,6 +3,6 @@
   "private": true,
   "description": "Worker-only dependencies. The web app stays build-free and is served as static files; nothing here is loaded by the browser.",
   "dependencies": {
-    "@cloudflare/puppeteer": "^1.0.4"
+    "@cloudflare/puppeteer": "^3.0.0"
   }
 }
