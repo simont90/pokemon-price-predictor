@@ -3970,7 +3970,7 @@ async function handleAlerts(request, env, url) {
     if (!cfg || !(cfg.devices || []).length) return _jsonResp(200, { sent: false, reason: 'no phone is registered' }, ch);
     if (!(await _spend(env, 'test'))) return _jsonResp(200, { sent: false, reason: 'too many tests today' }, ch);
     const res = await _pushAll(env, cfgKey, cfg, { title: 'Alerts are working', body: 'This is what a pickup will look like. Tap one to see the odds at that price.' });
-    return _jsonResp(200, res.sent ? { sent: true } : { sent: false, reason: res.reason || 'Apple refused it' }, ch);
+    return _jsonResp(200, res.sent ? { sent: true } : { sent: false, reason: res.reason || 'Apple refused it', key: env.APNS_KEY_ID.trim() }, ch);
   }
 
   if (request.method === 'DELETE') {
@@ -4222,16 +4222,16 @@ function _alertText(f) {
 }
 
 // ---- Apple push ----
-let _apnsJwt = null, _apnsJwtAt = 0;
+let _apnsJwt = null, _apnsJwtAt = 0, _apnsJwtKey = '';
 async function _apnsToken(env, now = Date.now()) {
-  if (_apnsJwt && now - _apnsJwtAt < 50 * 60000) return _apnsJwt;
+  if (_apnsJwt && _apnsJwtKey === env.APNS_KEY_ID && now - _apnsJwtAt < 50 * 60000) return _apnsJwt;
   const der = Uint8Array.from(atob(env.APNS_KEY.replace(/-----[^-]+-----|\\n|\s/g, '')), c => c.charCodeAt(0));
   const key = await crypto.subtle.importKey('pkcs8', der, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
   const part = o => btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const head = `${part({ alg: 'ES256', kid: env.APNS_KEY_ID.trim() })}.${part({ iss: env.APNS_TEAM_ID.trim(), iat: Math.floor(now / 1000) })}`;
   const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(head)));
   _apnsJwt = `${head}.${btoa(String.fromCharCode(...sig)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
-  _apnsJwtAt = now;
+  _apnsJwtAt = now; _apnsJwtKey = env.APNS_KEY_ID;
   return _apnsJwt;
 }
 async function _pushOne(env, device, text, f) {

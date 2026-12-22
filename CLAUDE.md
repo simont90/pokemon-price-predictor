@@ -141,6 +141,7 @@ data/vintage-peers.js   # What 41 studied slabs and 393 raw holos did, rounded. 
 pickups.js              # Score, pickup rules and the odds table, shared by the site, the worker and the tests.
 worker-paste-this.js    # Latest Cloudflare Worker source — deploy via `npx wrangler deploy`.
 wrangler.toml           # Wrangler config: worker name, KV binding. Do not store secrets here.
+tools/refresh-prices.mjs # Brings the raw prices in data/cards-db.js up to date. See "Built-in prices".
 tools/setup-alerts.sh   # One command for the owner's Mac: push key into the worker, then deploy.
 ios/                    # iOS app: PricePredictor.xcodeproj wraps the live site in WKWebView (see ios/README.md).
 CLAUDE.md               # This file.
@@ -879,10 +880,41 @@ adding cards shipped to nobody: GitHub Pages kept serving the old catalogue
 indefinitely. Both the `<script src>` and the `<link rel="preload">` carry the
 buster — they must match, or the preload fetches a second, uncached copy.
 
+## Built-in prices (refreshed 22/12/2026)
+
+`node tools/refresh-prices.mjs` re-prices the whole catalogue in half a minute
+from TCGplayer's daily file (tcgcsv.com, free, no key) and stamps
+`CARD_DB_RAW.asOf`. Then bump the cache buster. `--dry` writes nothing, `--report
+x.json` lists every move, `--fill x.json` supplies prices where TCGplayer has no
+sale. Read the big movers it prints before publishing.
+
+- **Matched by set, number and name.** 24,942 of 26,605 cards. Japanese
+  sets before 2001's VS had no card numbers, so 780 cards there cannot be matched: leave them.
+- **The ordinary print** (`mainPrint`): Unlimited, not reverse holo or 1st Edition.
+  The first import took whichever came first, which put reverse holo prices on
+  thousands of commons (Legendary Collection Squirtle was $409 for a $5 card).
+- **A market price can be a stray.** Legend Maker Mew ex read $1.45 with the cheapest
+  copy listed at $975. It is ignored only when our last price disagrees too, because
+  silly listings are as common (a Bunnelby listed at $207,013).
+- **It is a near mint price.** PriceCharting's raw figure averages played copies, so
+  on old holos it is often less than half. That is a difference, not a mismatch.
+- **PSA 10 prices (`t`) have no free bulk source.** 1,521 came from the worker's own
+  stored rows (July to December 2026), the rest are from about March 2026. Do not
+  scale them by the raw move: tested, it was no closer than leaving them.
+
+**The newest price wins, wherever it came from.** pokemontcg.io's TCGplayer prices
+stopped in October 2026, and PriceCharting has refused the worker (403) since about
+15 December, so its D1 rows are ageing. `fetchLivePriceEN` prefers the catalogue
+unless the API is newer, and `_storedRow` drops a stored raw price over 30 days
+old (its PSA prices stay). Stamping old rows as fetched today is how July prices
+were shown as live. A new `asOf` also makes each device re-read its watchlist and
+recent cards once (`prices-as-of-v1`, device-local).
+
 ## A new set arrives with no prices and no pull odds
 
 pokemontcg.io lists a set's cards within days of release but carries no
-TCGplayer or Cardmarket prices for them for some time — all 433 cards added for
+TCGplayer or Cardmarket prices for them for some time (run the price tool above:
+tcgcsv.com usually has them) — all 433 cards added for
 Chaos Rising, Pitch Black and 30th Celebration came in at `p: 0`. Anything
 ranking by price simply skips them until prices appear; don't paper over the
 gap with an estimate.

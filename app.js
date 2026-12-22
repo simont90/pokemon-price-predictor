@@ -538,6 +538,19 @@ const _batchFetchAttempted = new Set();
 // Batch-fetch prices for an array of card objects from the D1 / PriceCharting worker endpoint.
 // Cards with a fresh cached price are skipped. Results are stored via setCachedPrice.
 // Returns a map { cardId: priceData } for newly-fetched cards.
+// The worker's stored rows are only as new as the last time PriceCharting
+// answered it, and it can refuse for weeks. An old raw price must not beat the
+// catalogue's, which is refreshed from TCGplayer (tools/refresh-prices.mjs).
+// PSA prices are kept: a dated one is still nearer than an estimate.
+const STORED_RAW_DAYS = 30;
+function _storedRowOld(row) { return row?._src === 'd1' && Date.now() - (row._ts || 0) > STORED_RAW_DAYS * 864e5; }
+function _storedRow(row) {
+  if (!row) return null;
+  const out = { ...row, _rowTs: row._ts || 0 };
+  if (_storedRowOld(row)) out.pcUngraded = out.market = out.mid = 0;
+  return out.market > 0 || out.pcUngraded > 0 || out.pcPsa10 > 0 || out.pcPsa9 > 0 ? out : null;
+}
+
 async function fetchBatchPrices(cards) {
   const workerUrl = typeof getMktWorkerUrl === 'function' ? getMktWorkerUrl() : MKT_WORKER_DEFAULT;
   const cardMeta = {};
@@ -564,7 +577,8 @@ async function fetchBatchPrices(cards) {
       });
       if (!resp.ok) continue;
       const data = await resp.json();
-      for (const [id, price] of Object.entries(data)) {
+      for (const [id, row] of Object.entries(data)) {
+        const price = _storedRow(row);
         if (price) { setCachedPrice(id, price); result[id] = price; }
       }
     } catch {}
@@ -2186,13 +2200,26 @@ function openExternalUrl(url) {
 // ================================================================
 
 // Fetch live pricing for EN cards from pokemontcg.io (CORS-enabled, no proxy needed)
+// The catalogue's own TCGplayer price and the day it was read. Added cards have
+// whatever was typed in, so they do not count.
+function _catalogueTcg(cardId) {
+  const day = typeof CARD_DB_RAW !== 'undefined' && CARD_DB_RAW.asOf, c = day && getCardById(cardId);
+  return c && c.p > 0 && !c._userAdded ? { usd: c.p, day } : null;
+}
+
+// TCGplayer (and Cardmarket) for one card. pokemontcg.io stopped updating these
+// in October 2026 and is often down, so the catalogue answers unless the API has
+// something newer. Japanese cards are not on pokemontcg.io at all.
 async function fetchLivePriceEN(cardId) {
-  const url = `https://api.pokemontcg.io/v2/cards/${cardId}`;
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`pokemontcg.io ${r.status}`);
-  const json = await r.json();
-  const d = json.data;
-  if (!d) throw new Error('No data');
+  const cat = _catalogueTcg(cardId), jp = getCardById(cardId)?.lang === 'JP';
+  if (jp && !cat) return null;
+  let d = {};
+  if (!jp) try {
+    const r = await fetch(`https://api.pokemontcg.io/v2/cards/${cardId}`, { signal: AbortSignal.timeout(6000) });
+    if (!r.ok) throw new Error(`pokemontcg.io ${r.status}`);
+    d = (await r.json()).data;
+    if (!d) throw new Error('No data');
+  } catch (e) { if (!cat) throw e; d = {}; }
 
   const tcg = d.tcgplayer?.prices || {};
   const cm = d.cardmarket?.prices || {};
@@ -2229,6 +2256,9 @@ async function fetchLivePriceEN(cardId) {
     cmUpdated: d.cardmarket?.updatedAt || '',
     cmUrl: d.cardmarket?.url || '',
   };
+  if (cat && !(result.market > 0 && Date.parse(result.tcgUpdated) >= Date.parse(cat.day))) {
+    Object.assign(result, { market: cat.usd, low: 0, mid: 0, high: 0, directLow: 0, tcgUpdated: cat.day });
+  }
 
   return result;
 }
@@ -2926,7 +2956,7 @@ async function fetchLivePrice(card) {
     // D1 hit → ~50ms; D1 miss → PriceCharting fetch + seeds D1 for future lookups.
     // Skip D1 when the user has a PC override — D1 holds stale data for the old match.
     const workerUrl = getMktWorkerUrl();
-    let d1Price = null;
+    let d1Price = null, d1Old = false;
     const _hasPCOverride = !!(getPCOverride(card.i)?.id);
     if (!_hasPCOverride) {
     try {
@@ -2939,7 +2969,7 @@ async function fetchLivePrice(card) {
       if (d1Resp.ok) {
         const d1Data = await d1Resp.json();
         const d1Entry = d1Data[card.i];
-        if (d1Entry && (d1Entry.pcUngraded > 0 || d1Entry.pcPsa10 > 0)) d1Price = d1Entry;
+        if (d1Entry && (d1Entry.pcUngraded > 0 || d1Entry.pcPsa10 > 0)) { d1Price = _storedRow(d1Entry); d1Old = _storedRowOld(d1Entry); }
       }
     } catch {}
     }
@@ -2948,7 +2978,7 @@ async function fetchLivePrice(card) {
       if (thisId !== livePriceFetchId) return;
       // Build a full price object from D1 fields; TCGPlayer/CM filled in below.
       const basePrice = {
-        source: 'd1',
+        source: 'd1', _rowTs: d1Price._rowTs,
         market: d1Price.market || d1Price.pcUngraded || 0,
         low: 0, mid: d1Price.mid || d1Price.pcUngraded || 0, high: 0, directLow: 0,
         tcgMarket: 0, tcgLow: 0, tcgMid: 0, tcgHigh: 0, tcgUpdated: '', tcgUrl: '',
@@ -2972,7 +3002,7 @@ async function fetchLivePrice(card) {
       // Release lock now — TCGPlayer enrichment continues in background
       _priorityFetchRelease = null; release();
       // Enrich EN cards with TCGPlayer + Cardmarket (D1 has PC data only)
-      if (card.lang !== 'JP') _enrichSingleCardTCG(card, thisId, livePrice);
+      _enrichSingleCardTCG(card, thisId, livePrice).then(() => { if (d1Old) _renewStoredRow(card, thisId); });
       return;
     }
 
@@ -3006,6 +3036,23 @@ async function fetchLivePrice(card) {
       release();
     }
   }
+}
+
+// The stored row is old: ask PriceCharting from here, the way the daily refresh
+// does, and put what comes back over it. Nothing changes if it does not answer.
+async function _renewStoredRow(card, fetchId) {
+  try {
+    const pc = await fetchPriceChartingData(card);
+    if (fetchId !== livePriceFetchId || !pc || !(pc.pcUngraded > 0 || pc.pcPsa10 > 0)) return;
+    const next = { ...livePrice, ...pc, source: 'pricecharting', _rowTs: 0 };
+    next.market = pc.pcUngraded > 0 ? (next.tcgMarket > 0 ? (pc.pcUngraded + next.tcgMarket) / 2 : pc.pcUngraded) : next.market;
+    next.mid = pc.pcUngraded || next.mid;
+    next.priceIsComposite = pc.pcUngraded > 0 && next.tcgMarket > 0;
+    livePrice = next;
+    setCachedPrice(card.i, next);
+    renderLivePrice(next);
+    recalcWithLivePrice(card);
+  } catch {}
 }
 
 // Enrich a D1-sourced price with TCGPlayer + Cardmarket data, then re-render.
@@ -3065,7 +3112,7 @@ async function fetchFreshPriceData(card, { skipCollectrics = false } = {}) {
   const isJP = card.lang === 'JP';
   const [pcSettled, enSettled] = await Promise.allSettled([
     fetchPriceChartingData(card),
-    isJP ? Promise.resolve(null) : fetchLivePriceEN(card.i),
+    fetchLivePriceEN(card.i),
   ]);
 
   // 1. Apply PriceCharting result.
@@ -3086,8 +3133,8 @@ async function fetchFreshPriceData(card, { skipCollectrics = false } = {}) {
     console.warn('PriceCharting fetch failed:', pcSettled.reason);
   }
 
-  // 2. Apply TCGPlayer/Cardmarket result (EN only)
-  if (!isJP) {
+  // 2. Apply TCGPlayer/Cardmarket result
+  {
     if (enSettled.status === 'fulfilled') {
       const enData = enSettled.value;
       if (enData) {
@@ -6948,7 +6995,7 @@ function _renderWatchlistSummary(rows) {
   const el = $('wlSummary'), at = $('wlUpdated');
   if (at) {
     let ts = 0;
-    for (const r of rows) { const c = getCachedPrice(r.card.i); if (c && c._ts > ts) ts = c._ts; }
+    for (const r of rows) { const c = getCachedPrice(r.card.i), at = c ? c._rowTs || c._ts : 0; if (at > ts) ts = at; }
     at.textContent = ts ? 'Prices ' + (Date.now() - ts < 86400000
       ? new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
       : new Date(ts).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' })) : '';
@@ -7539,8 +7586,8 @@ async function _alTest() {
   if (d && d.reason === 'no phone is registered') { await alertsSend({ force: true }); await new Promise(r => setTimeout(r, 2500)); d = await go(); }
   if (d && d.sent) return 'Apple accepted it. It should arrive in a few seconds. If it does not, check that a Focus is not on and that banners are allowed for this app in iPhone Settings.';
   if (d && d.reason === 'no phone is registered') return 'The worker has not caught up with this phone yet. Try again in a minute.';
-  if (d && /BadEnvironmentKey/.test(d.reason)) return 'Apple says your push key only works for test builds. Make a Production key at developer.apple.com, then run the setup script on your Mac again.';
-  if (d && d.reason === 'InvalidProviderToken') return 'Apple does not recognise the push key. Run the setup script on your Mac again.';
+  if (d && /BadEnvironmentKey/.test(d.reason)) return `Apple says ${d.key ? 'push key ' + d.key : 'your push key'} only works for test builds. Make a Production key at developer.apple.com, then run the setup script on your Mac again. If you have done that, check this is the new key's ID.`;
+  if (d && d.reason === 'InvalidProviderToken') return `Apple does not recognise ${d.key ? 'push key ' + d.key : 'the push key'}. Run the setup script on your Mac again.`;
   if (d) return `Apple or the worker said no: ${d.reason || 'no reason given'}.`;
   return _alErr === 'account' ? 'It did not go: sign in under Account first.' : 'It did not go: the worker did not answer.';
 }
@@ -8421,13 +8468,19 @@ function _last6AMGMT() {
 
 const GLOBAL_REFRESH_KEY = 'pkm-global-refresh-ts'; // device-local, not synced
 
+// New built-in prices also ask for one straight away, so the cards you follow are
+// re-read on the same day as everything else. Device-local.
+const PRICES_DAY_KEY = 'prices-as-of-v1';
+const _pricesDay = () => (typeof CARD_DB_RAW !== 'undefined' && CARD_DB_RAW.asOf) || '';
+
 function _shouldGlobalRefresh() {
   const last = parseInt(localStorage.getItem(GLOBAL_REFRESH_KEY) || '0', 10);
-  return last < _last6AMGMT();
+  return last < _last6AMGMT() || localStorage.getItem(PRICES_DAY_KEY) !== _pricesDay();
 }
 
 function _markGlobalRefreshed() {
   localStorage.setItem(GLOBAL_REFRESH_KEY, String(Date.now()));
+  localStorage.setItem(PRICES_DAY_KEY, _pricesDay());
 }
 
 // Watchlist first: it drives Buy now, so it should land before anything else.
@@ -8458,6 +8511,7 @@ async function _globalSilentRefresh() {
   if (document.getElementById('pageHome')?.style.display !== 'none') {
     try { renderHomeDashboard(); } catch {}
   }
+  try { if (_pageShown('pageIdeas')) renderIdeasPage(); else if (_pageShown('pageBudget')) renderBudgetPage(); } catch {}
 }
 
 // Auto-trigger if 6AM GMT boundary has passed since last global refresh.
@@ -18248,6 +18302,11 @@ async function psRefreshOne(id) {
         data.tcgUrl     = data.tcgUrl        || existing.tcgUrl;
         data.tcgUpdated = data.tcgUpdated    || existing.tcgUpdated;
       }
+    }
+    // PriceCharting did not answer: keep the grades it gave last time.
+    if (!(data.pcPsa10 > 0 || data.pcPsa9 > 0 || data.pcGrade9 > 0)) {
+      const had = getLastKnownPrice(card.i) || {};
+      for (const k in had) if (/^pc(Psa|Grade|Ace|Cgc|Bgs|Tag|Sgc|Name|Console|Id)/.test(k) && had[k] && !data[k]) data[k] = had[k];
     }
     setCachedPrice(card.i, data);
     // If this is the currently selected card, update the live panel immediately
