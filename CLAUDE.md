@@ -80,7 +80,9 @@ iPhone Duo in portrait (626 × 890) without scrolling, and closing the Duo
   copy of a row for small screens.
 - Lists show as many rows as fit and offer "Show N more". `_fitRows(used, min)`
   and `_fitList(rows, used)` work it out from the window size, so they never
-  force a layout. A new list page belongs in the `resize` handler beside them,
+  force a layout. Both subtract `_barsHeight()`, the real safe areas plus the
+  tab bar: the closed Duo has no top inset and 34px at the bottom, the opened
+  one has its clock along the top. A new list page belongs in the `resize` handler beside them,
   or it keeps the old row count after a fold.
 - Every card list uses the one row: `.wl-row` (`_ideaRowHtml`, `_finderRow`).
 - New styles go in the "App shell and page system" layer at the end of
@@ -464,15 +466,16 @@ on a 4 s debounce. New synced keys "just work" as long as they follow the prefix
   In the iOS app on a Duo the shell also sets `html[data-status-bar]` and
   `--status-bar-bottom`; with a side status bar the content always clears
   the column. **Navigation follows the screen's shape (owner's decision,
-  Nov 2026): portrait keeps the bottom bar, landscape becomes a rail in the
-  status-bar column** — `initNavSide()` sets `html[data-nav-rail]` only when
-  the viewport is wider than tall. This is the one deliberate exception to
-  "lay out by width". The rail is anchored to the **bottom** of the column,
-  with `--rail-top` only as the highest it may climb (160px in landscape;
-  244px was the portrait floor): the column's contents move — a Live
+  Dec 2026): closed (under 600 wide) and landscape put the tabs in a rail in
+  the status-bar column; opened in portrait keeps the bottom bar**, because
+  there the clock runs along the top and there is no column —
+  `initNavSide()` sets `html[data-nav-rail]`. The landscape half is the one
+  deliberate exception to "lay out by width". The rail is anchored to the **bottom** of the column,
+  with `--rail-top` only as the highest it may climb (160px): the column's contents move — a Live
   Activity stacks above the clock and pushes clock, battery ring and dots
   down to ~220pt — so a top-anchored rail at a fixed offset overlapped them.
-  Under 560px tall the rail drops to icons so all six items fit. Don't put
+  Under 560px tall the rail drops to icons so every tab fits; closed, the
+  targets are 70px tall and end below 220pt, clear of a Live Activity. Don't put
   fixed UI in that column other than the rail.
 
 ---

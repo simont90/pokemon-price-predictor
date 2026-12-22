@@ -6591,10 +6591,15 @@ function fmtShort(gbp) {
 
 // How many list rows still fit on this screen once `used` px are spoken for.
 // Worked out from the window, not measured, so it never forces a layout.
+let _safeTop = 0, _safeBottom = 0;   // set by initNavSide
 function _fitRows(used, min) {
-  const wide = window.innerWidth >= 821 || !!document.documentElement.dataset.navRail;
-  const bar = wide ? 24 : 56 + 21 + 10;
-  return Math.max(min, Math.floor((window.innerHeight - bar - used) / 52));
+  return Math.max(min, Math.floor((window.innerHeight - _barsHeight() - used) / 55));
+}
+// What the page cannot use: the clock along the top of an opened Duo, the home
+// indicator, and the tab bar when it is at the bottom. Matches the .app padding.
+function _barsHeight() {
+  const side = window.innerWidth >= 821 || !!document.documentElement.dataset.navRail;
+  return _safeTop + _safeBottom + (side ? 18 : 56 + 10);
 }
 const _isOpenWidth = () => window.innerWidth >= 600;
 let _wlShowAll = false, _ideasShowAll = false, _ladderAll = false;
@@ -7243,8 +7248,10 @@ function renderCardLadder(card) {
   const rank = s => s.key === 'raw' ? 0 : s.key === 'gamble' ? 0.5 : 11 - s.grade + 1;
   const sorted = [...rows].sort((a, b) => rank(a) - rank(b));
   // The rows the decision refers to come first, then raw, then the top grades,
-  // until the screen is full: seven on an opened Duo, four closed, all of them on a big screen.
-  const max = window.innerWidth >= 821 ? Math.max(6, Math.floor((window.innerHeight - 330) / 32)) : _isOpenWidth() ? Math.max(5, Math.floor((window.innerHeight - 690) / 28)) : 4;
+  // until the screen is full: about six on an opened Duo, five closed, all of them on a big screen.
+  const max = window.innerWidth >= 821 ? Math.max(6, Math.floor((window.innerHeight - 330) / 32))
+    : _isOpenWidth() ? Math.max(4, Math.floor((window.innerHeight - _barsHeight() - 603) / 28))
+    : 4 + Math.max(0, Math.floor((87 - _barsHeight()) / 30));
   const weight = s => s.key === key ? 0 : medalOf(s.key) ? 1 : w && (w.grade || 'raw') === s.key ? 1 : s.key === 'raw' ? 2
     : s.key === 'gamble' ? 5 : (s.estimated ? 30 : 3) + (10 - s.grade) / 10;
   const all = _ladderAll || sorted.length <= max + 1;
@@ -7305,12 +7312,15 @@ function setupCardView() {
   });
   // Folding or unfolding changes how wide the chart is; redraw it to fit so the
   // axis text stays readable instead of scaling with the picture.
-  let t = null, lastW = window.innerWidth;
+  // The tabs moving to the side, or the safe areas arriving late, changes how
+  // many rows fit without changing the width, so those count too.
+  const shape = () => window.innerWidth + '/' + _barsHeight();
+  let t = null, last = shape();
   window.addEventListener('resize', () => {
-    if (window.innerWidth === lastW) return;
-    lastW = window.innerWidth;
     clearTimeout(t);
     t = setTimeout(() => {
+      if (shape() === last) return;
+      last = shape();
       if (selectedCard && _pageShown('pagePredict')) { renderCardLadder(selectedCard); try { renderPriceHistory(selectedCard); } catch {} }
       if (_pageShown('pageHome')) renderHomeDashboard();
       if (_pageShown('pageIdeas')) { _homeGradingHash = ''; renderIdeasPage(); }
@@ -25471,13 +25481,15 @@ function _paintPdxCards(sorted) {
   const probe = document.createElement('div');
   probe.setAttribute('aria-hidden', 'true');
   probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;' +
-    'padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)';
+    'padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px);padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)';
   document.body.appendChild(probe);
   const root = document.documentElement;
   const sync = () => {
     const cs = getComputedStyle(probe);
     const l = parseFloat(cs.paddingLeft) || 0;
     const r = parseFloat(cs.paddingRight) || 0;
+    _safeTop = parseFloat(cs.paddingTop) || 0;
+    _safeBottom = parseFloat(cs.paddingBottom) || 0;
     if (l > r) root.dataset.navSide = 'left';
     else delete root.dataset.navSide;
 
@@ -25497,11 +25509,12 @@ function _paintPdxCards(sorted) {
     } else if (root.hasAttribute('data-status-bar')) {
       delete root.dataset.statusBar;
     }
-    // Navigation follows the screen's shape (owner's call): portrait keeps
-    // the bottom bar, landscape puts a rail in the status-bar column.
-    // Decided by the viewport's own proportions, not the device orientation
-    // API, so Split View and the inner/outer displays all answer correctly.
-    const rail = side && window.innerWidth > window.innerHeight ? side : null;
+    // Where the tabs go (owner's calls): a closed Duo and landscape put them in
+    // the status-bar column, which is otherwise empty under the clock; an opened
+    // Duo in portrait has no such column and keeps the bottom bar.
+    // Decided by the viewport's own size, not the device orientation API, so
+    // Split View and the inner/outer displays all answer correctly.
+    const rail = side && (window.innerWidth > window.innerHeight || !_isOpenWidth()) ? side : null;
     if (rail) {
       if (root.dataset.navRail !== rail) root.dataset.navRail = rail;
     } else if (root.hasAttribute('data-nav-rail')) {

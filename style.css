@@ -13130,13 +13130,14 @@ html #pageTools .glass-tint-btn { font-size: 13px; }
   html:not([data-nav-side="left"]) .app { margin: 0 auto; padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: calc(var(--side-w) + env(safe-area-inset-right, 0px) + 20px); }
 }
 
-/* ---- iPhone Duo, landscape: the bar becomes a rail in the status-bar column ----
+/* ---- iPhone Duo, closed or landscape: the bar becomes a rail in the status-bar column ----
    Both displays put the clock and camera in a column down one side, and
    Apple's guidance is that vertical controls sit in that column beneath them.
    The rail is anchored to the bottom, because what is above it moves: a Live
    Activity stacks over the clock and pushes everything down to ~220pt.
-   --rail-top is only the highest it may reach. Portrait keeps the bottom bar
-   at the owner's request (data-nav-rail is set by initNavSide). */
+   --rail-top is only the highest it may reach. Opened in portrait the clock is
+   along the top, so there is no column and the bar stays at the bottom
+   (data-nav-rail is set by initNavSide). */
 html[data-status-bar="right"] { --rail-col: env(safe-area-inset-right, 0px); }
 html[data-status-bar="left"]  { --rail-col: env(safe-area-inset-left, 0px); }
 html:is([data-nav-rail="right"], [data-nav-rail="left"]) {
@@ -13160,6 +13161,16 @@ html[data-nav-rail="right"] .app { padding-right: calc(var(--rail-col) + 10px) !
 html[data-nav-rail="left"]  .app { padding-left: calc(var(--rail-col) + 10px) !important; padding-right: max(var(--pad), env(safe-area-inset-right, 0px)) !important; padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
 html[data-nav-rail="right"] .hdr-popup { left: auto !important; right: calc(var(--rail-col) + 8px) !important; top: auto; bottom: 12px; max-height: calc(100dvh - 24px); }
 html[data-nav-rail="left"]  .hdr-popup { right: auto !important; left: calc(var(--rail-col) + 8px) !important; top: auto; bottom: 12px; max-height: calc(100dvh - 24px); }
+/* Closed, the column is tall: bigger targets, and More opens over the content. */
+@media (max-width: 599.98px) and (min-height: 600px) {
+  html:is([data-nav-rail="right"], [data-nav-rail="left"]) .page-nav-btn { min-height: 70px; font-size: 12px; gap: 5px; }
+  html:is([data-nav-rail="right"], [data-nav-rail="left"]) .page-nav-btn[data-badge]::after { top: 10px; }
+}
+@media (max-width: 599.98px) {
+  html[data-nav-rail="right"] .hdr-popup { left: max(8px, env(safe-area-inset-left, 0px)) !important; bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); }
+  html[data-nav-rail="left"]  .hdr-popup { right: max(8px, env(safe-area-inset-right, 0px)) !important; bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); }
+}
+html:is([data-nav-rail="right"], [data-nav-rail="left"]) .deal-toast { bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); }
 @media (max-height: 560px) {
   html:is([data-nav-rail="right"], [data-nav-rail="left"]) .page-nav-btn { min-height: 44px; }
   html:is([data-nav-rail="right"], [data-nav-rail="left"]) .nav-lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
