@@ -461,7 +461,22 @@ function _priceCacheIsValid(ts) {
 }
 // Remove the old localStorage price cache so it no longer occupies quota.
 try { localStorage.removeItem('pkm-live-prices-v5'); } catch {}
-let _priceCache = {}; // session-only; rebuilt from D1 as cards are viewed
+// Session-only, except for the cards the daily refresh covers: those are kept
+// on the device (unprefixed, so never synced) or closing the app would drop the
+// watchlist back to catalogue prices until the next morning. Each entry keeps
+// its own time, so an old one still counts as old.
+const DAILY_PRICES_KEY = 'daily-prices-v1';
+let _priceCache = (() => { try { return JSON.parse(localStorage.getItem(DAILY_PRICES_KEY) || '{}') || {}; } catch { return {}; } })();
+let _dailySaveTimer = 0;
+function _saveDailyPrices() {
+  clearTimeout(_dailySaveTimer); _dailySaveTimer = 0;
+  try {
+    const keep = {};
+    for (const id of _dailyRefreshIds()) if (_priceCache[id]) keep[id] = _priceCache[id];
+    localStorage.setItem(DAILY_PRICES_KEY, JSON.stringify(keep));
+  } catch {}
+}
+window.addEventListener('pagehide', () => { if (_dailySaveTimer) _saveDailyPrices(); });
 
 // Lightweight "ever-fetched" index — persists card IDs that have been successfully
 // price-fetched at least once, independent of the 500-entry price cache cap.
@@ -502,6 +517,7 @@ function setCachedPrice(cardId, data) {
   _sigCache.delete(cardId);
   _hcCache.delete(cardId);
   _recoCached = null;
+  if (!_dailySaveTimer) _dailySaveTimer = setTimeout(_saveDailyPrices, 1500);
 }
 
 function getCachedPrice(cardId) {
@@ -795,12 +811,10 @@ async function init() {
   }
   setupWatchlist();
   updateAll();
-  // Global 6AM GMT refresh: fetch live prices for all tracked cards once per day.
+  // Once a day after 6AM GMT: live prices for the watchlist and recently opened cards.
   setTimeout(() => { try { _globalRefreshIfDue(); } catch {} }, 800);
   // Hydrate price cache from worker cron warm-up (prices pre-fetched at 3AM UTC).
   setTimeout(() => { try { _hydrateFromPriceWarm(); } catch {} }, 2000);
-  // Daily 3AM local refresh: silently fill in untracked + unviewed cards.
-  setTimeout(() => { try { _autoRefreshUntrackedIfDue(); } catch {} }, 5000);
 }
 
 // Re-check the 6AM boundary whenever the tab regains focus — handles the case
@@ -808,14 +822,12 @@ async function init() {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     try { _globalRefreshIfDue(); } catch {}
-    try { _autoRefreshUntrackedIfDue(); } catch {}
   }
 });
 // Periodic check every 5 minutes so the refresh fires even if the tab stays
-// open across 6AM/3AM without any user interaction (no visibilitychange event).
+// open across 6AM without any user interaction (no visibilitychange event).
 setInterval(() => {
   try { _globalRefreshIfDue(); } catch {}
-  try { _autoRefreshUntrackedIfDue(); } catch {}
 }, 5 * 60 * 1000);
 
 // ---- Currency ----
@@ -5280,11 +5292,10 @@ function updateMaxPrice(modelPriceUSD) {
       const anchor = getPsa10Anchor(selectedCard);
       const psa10USD = anchor && anchor.usd > 0 ? anchor.usd : 0;
       if (psa10USD > 0) {
-        const gradeMarketGBP = usdToGbp(psa10USD * (PSA_RATIOS[gradeNum] || 1));
+        const rung = gradeLadderUSD(selectedCard, psa10USD)[gradeNum];
+        const gradeMarketGBP = usdToGbp(rung.usd);
         maxGBP = _ebayFair(gradeMarketGBP);
-        const anchorNote = anchor.source === 'estimated' ? ' est.' : '';
-        const ratioPct = Math.round((PSA_RATIOS[gradeNum] || 1) * 100);
-        logic = `PSA ${gradeNum} market ${fmtGBPDirect(gradeMarketGBP)} · PSA 10 ${fmtGBP(psa10USD)}${anchorNote} × ${ratioPct}% · seller nets ${fmtGBPDirect(gradeMarketGBP)} after fees`;
+        logic = `PSA ${gradeNum} ${rung.estimated ? 'estimate' : 'market'} ${fmtGBPDirect(gradeMarketGBP)} · seller nets ${fmtGBPDirect(gradeMarketGBP)} after fees`;
       } else {
         maxGBP = 0;
         logic = 'No PSA 10 anchor — refresh live prices for this card first';
@@ -5330,7 +5341,7 @@ function updateDealCheck(modelPriceUSD) {
     const psa10USD = anchor && anchor.usd > 0 ? anchor.usd : 0;
     if (psa10USD > 0) {
       const gradeNum = parseInt(gradeKey.replace('psa', ''), 10) || 10;
-      refUSD = psa10USD * (PSA_RATIOS[gradeNum] || 1);
+      refUSD = gradePriceUSD(selectedCard, gradeNum, psa10USD);
     } else {
       refUSD = getCurrentPrice(selectedCard);
     }
@@ -6108,8 +6119,7 @@ function renderGradingROI(apiData) {
 
   // Grade-9 downside: what the card returns if it misses the gem. Negative
   // means a 9 is worth less than keeping it raw once fees are in.
-  const pcPsa9 = livePrice && livePrice.pcPsa9 > 0 ? livePrice.pcPsa9 : 0;
-  const psa9Price = pcPsa9 || estimateGradePrice(card, 9, psa10Price);
+  const psa9Price = gradePriceUSD(card, 9, psa10Price);
   const net9 = psa9Price > 0 ? psa9Price - rawPrice - gradingFee : null;
   const nineCaveat = net9 === null ? '' : net9 < 0
     ? ` · a 9 loses ${fmtGBP(-net9)} — raw keeps more value unless it gems`
@@ -6118,7 +6128,7 @@ function renderGradingROI(apiData) {
   // If scan gives an expected grade, compute that grade's realistic EV
   let scanRow = '';
   if (expectedGrade) {
-    const scanTargetPrice = psa10Price * (PSA_RATIOS[expectedGrade] || 1);
+    const scanTargetPrice = gradePriceUSD(card, expectedGrade, psa10Price);
     const scanGain = scanTargetPrice - rawPrice - gradingFee;
     const scanRoi = ((scanTargetPrice - rawPrice - gradingFee) / (rawPrice + gradingFee) * 100).toFixed(0);
     const scanCls = scanGain >= 0 ? 'grade-gain' : 'grade-loss';
@@ -7311,10 +7321,11 @@ function setupCardView() {
 }
 
 // ---- Search page: recently opened cards, until there is a query ----
-const RECENT_KEY = 'recent-cards-v1';   // device-local
+const RECENT_KEY = 'recent-cards-v1';   // device-local; also what the daily refresh covers
+const RECENT_MAX = 100;
 function _recentCards() { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]') || []; } catch { return []; } }
 function _noteRecent(id) {
-  const list = [id, ..._recentCards().filter(x => x !== id)].slice(0, 12);
+  const list = [id, ..._recentCards().filter(x => x !== id)].slice(0, RECENT_MAX);
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch {}
 }
 function renderSearchHome() {
@@ -7382,11 +7393,12 @@ function _last6AMGMT() {
   return t.getTime();
 }
 
-// ── Global 7AM price refresh ───────────────────────────────────────────────
-// Every morning at 7AM the entire price cache is re-fetched in the background.
-// This means every card price site-wide reflects the live 7AM market price.
-// If the user opens an individual card and refreshes manually, that card's
-// timestamp updates immediately and is shown on the live price panel.
+// ── Daily price refresh ────────────────────────────────────────────────────
+// Once a day, after 06:00 GMT, fetch live prices for the watchlist and the
+// cards opened recently. It used to walk the whole 26k catalogue from the
+// phone, several requests a card, into a cache that lives in memory only, so
+// closing the app threw the result away. Everything else is priced from the
+// worker's stored prices (fetchBatchPrices) or when its card is opened.
 
 const GLOBAL_REFRESH_KEY = 'pkm-global-refresh-ts'; // device-local, not synced
 
@@ -7399,26 +7411,16 @@ function _markGlobalRefreshed() {
   localStorage.setItem(GLOBAL_REFRESH_KEY, String(Date.now()));
 }
 
-// All card IDs for the 6AM refresh: every card in the database so the full
-// catalogue has fresh prices by the time the user opens the app each morning.
-// Falls back to tracked+cached cards only if cardData hasn't loaded yet.
-function _allRefreshIds() {
-  if (cardData?.cards?.length) {
-    return cardData.cards.map(c => c?.i).filter(Boolean);
-  }
-  const ids = new Set();
-  try { (portfolio     || []).forEach(p => p?.id  && ids.add(p.id));  } catch {}
-  try { (wishlist      || []).forEach(w => w?.id  && ids.add(w.id));  } catch {}
-  try { (watchlist     || []).forEach(w => w?.id  && ids.add(w.id));  } catch {}
-  try { Object.keys(getPriceCache()).forEach(id => ids.add(id)); } catch {}
-  return [...ids].filter(Boolean);
+// Watchlist first: it drives Buy now, so it should land before anything else.
+function _dailyRefreshIds() {
+  return [...new Set([...psTrackedIds(), ..._recentCards()])];
 }
 
 let _globalRefreshRunning = false;
 
 async function _globalSilentRefresh() {
   if (_globalRefreshRunning || !cardData) return;
-  const ids = _allRefreshIds();
+  const ids = _dailyRefreshIds();
   if (!ids.length) return;
   _globalRefreshRunning = true;
   const queue = [...ids];
@@ -7443,6 +7445,9 @@ async function _globalSilentRefresh() {
 // Called once at app start, on tab focus, and every 5 minutes.
 function _globalRefreshIfDue() {
   if (!_shouldGlobalRefresh()) return;
+  // A new device has nothing to refresh until its first sync. Don't use up the
+  // day on an empty list, or while offline; the next check picks the cards up.
+  if (!_dailyRefreshIds().length || navigator.onLine === false) return;
   _markGlobalRefreshed();
   _globalSilentRefresh();
 }
@@ -7459,7 +7464,7 @@ async function pkmBackgroundRefresh(budgetMs = 20000) {
   const out = { hydrated: false, refreshStarted: false, refreshFinished: false, ms: 0 };
   try { await _hydrateFromPriceWarm(); out.hydrated = true; } catch {}
   try {
-    if (cardData && !_globalRefreshRunning && _shouldGlobalRefresh()) {
+    if (cardData && !_globalRefreshRunning && _shouldGlobalRefresh() && _dailyRefreshIds().length) {
       _markGlobalRefreshed();
       out.refreshStarted = true;
       const left = Math.max(0, budgetMs - (Date.now() - t0));
@@ -7474,37 +7479,11 @@ async function pkmBackgroundRefresh(budgetMs = 20000) {
 }
 window.pkmBackgroundRefresh = pkmBackgroundRefresh;
 
-// Force a full price refresh right now, regardless of the 6AM schedule.
+// Run the same refresh right now, regardless of the 6AM schedule.
 // Exposed globally so it can be called from the Price Sync section or console.
 function forceRefreshAllPrices() {
   _markGlobalRefreshed();
   return _globalSilentRefresh();
-}
-
-// ── Daily 3AM auto-refresh: untracked + unviewed cards ─────────────────────
-// Fires once per day after 3AM LOCAL time. Only refreshes cards that have
-// never been fetched (no cache entry, not in tracked lists). Designed to run
-// while the device charges overnight so prices are populated by morning.
-// Key is device-local (not in SYNC_KEYS) — each device manages its own cache.
-const AUTO_REFRESH_UNTRACKED_KEY = 'pkm-auto-refresh-untracked-ts';
-
-function _last3AMLocal() {
-  const now = new Date();
-  const t = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 3, 0, 0, 0);
-  if (now < t) t.setDate(t.getDate() - 1);
-  return t.getTime();
-}
-
-function _autoRefreshUntrackedIfDue() {
-  if (_psState.running || _globalRefreshRunning) return;
-  if (!cardData?.cards?.length) return;
-  const last = parseInt(localStorage.getItem(AUTO_REFRESH_UNTRACKED_KEY) || '0', 10);
-  if (last >= _last3AMLocal()) return;
-  const ids = psTrackedIds();
-  if (!ids.length) return;
-  // Mark before starting so a page reload mid-run doesn't re-trigger today.
-  localStorage.setItem(AUTO_REFRESH_UNTRACKED_KEY, String(Date.now()));
-  psBatchRefresh(ids, 'Auto-refresh: tracked cards (daily 3AM)');
 }
 
 // ── Worker cron price warm-up hydration ────────────────────────────────────
@@ -11798,10 +11777,62 @@ function _collectrGradeUSD(card, g, variant) {
   return v > 0 ? v : 0;
 }
 
-// Compute estimated price for a single PSA grade.
-function estimateGradePrice(card, grade, psa10Price) {
-  if (!psa10Price || psa10Price <= 0) return 0;
-  return psa10Price * _gemRateGradeRatio(card, grade);
+// ---- What each PSA grade is worth today -------------------------------------
+// The one answer to "what does a PSA 7 go for", so no two panels can disagree.
+// They did: the buy table read real sales while the grading table beside it took
+// a fixed share of the PSA 10 price. On Mew ex, where a PSA 10 is £68,104, that
+// called a £691 PSA 7 worth £7,500 and every raw copy sent to PSA a windfall.
+//
+// Order: your own correction, Collectr, PriceCharting, then an estimate.
+// Returns { 1..10: { usd, src, estimated } }.
+function gradeLadderUSD(card, psa10USD, variant) {
+  const print = variant || _shownPrintFor(card);
+  const lp = _gradeSourceFor(card, print);
+  const ovr = getHoldOverridesForCard(overrideIdFor(card, print)) || {};
+  const fx = (typeof fxRate === 'number' && fxRate > 0) ? fxRate : 0.79;
+  const out = {}, sold = {};
+  for (let g = 1; g <= 10; g++) {
+    const own = ovr['psa' + g] > 0 ? ovr['psa' + g] / fx : 0;
+    const cr = own ? 0 : _collectrGradeUSD(card, g, print);
+    sold[g] = own || cr || _liveGradeUSD(lp, g);
+    out[g] = { usd: sold[g], src: own ? 'yours' : cr ? 'collectr' : 'live', estimated: !(sold[g] > 0) };
+  }
+  for (let g = 1; g <= 10; g++) if (out[g].estimated) out[g] = { usd: _estimateRung(card, sold, g, psa10USD), src: 'estimate', estimated: true };
+  return out;
+}
+function gradePriceUSD(card, grade, psa10USD, variant) {
+  const rung = gradeLadderUSD(card, psa10USD, variant)[grade];
+  return rung ? rung.usd : 0;
+}
+// A grade nobody has sold. Between two that have, it sits between them;
+// otherwise it is scaled from the nearest one that has. Scaling everything from
+// the PSA 10 only holds where the PSA 10 is not itself a rarity.
+function _estimateRung(card, sold, g, psa10USD) {
+  if (g === 10) return psa10USD > 0 ? psa10USD : 0;
+  const at = n => sold[n] > 0 ? sold[n] : (n === 10 && psa10USD > 0 ? psa10USD : 0);
+  let lo = g - 1, hi = g + 1;
+  while (lo >= 1 && !at(lo)) lo--;
+  while (hi <= 10 && !at(hi)) hi++;
+  if (lo >= 1 && hi <= 10) return at(lo) * Math.pow(at(hi) / at(lo), (g - lo) / (hi - lo));
+  const near = hi <= 10 ? hi : lo;
+  return near >= 1 ? at(near) * _gemRateGradeRatio(card, g) / _gemRateGradeRatio(card, near) : 0;
+}
+// The print on screen for the open card; Unlimited for everything else.
+function _shownPrintFor(card) {
+  const open = selectedCard && card && card.i === selectedCard.i;
+  return open && popVariantsFor(card).length ? _holdStratVariant : 'unlimited';
+}
+function _gradeSourceFor(card, print) {
+  if (!card) return {};
+  if (print === '1sted' || print === 'shadowless') {
+    const own = print === '1sted' ? _getCached1edPrice(card.i) : _getCachedShadowlessPrice(card.i);
+    if (own?.pcPsa10 > 0) return own;
+  }
+  if (selectedCard && card.i === selectedCard.i) {
+    if (print !== 'unlimited' && _livePriceVariant) return _livePriceVariant;
+    if (livePrice) return livePrice;
+  }
+  return getCachedPrice(card.i) || {};
 }
 
 // Project a grade's price forward `years`, using the same base rate the
@@ -11911,7 +11942,7 @@ function renderPsaGradeRange(card, pullCost, desirability) {
 
   // Compute all years 0-5 for each grade
   _psaChartRows = grades.map(g => {
-    const todayUSD = estimateGradePrice(card, g, psa10Price);
+    const todayUSD = gradePriceUSD(card, g, psa10Price);
     const prices = [0,1,2,3,4,5].map(yr => yr === 0 ? todayUSD : projectGradePrice(card, g, todayUSD, yr, _psaCachedPop));
     const roi5 = todayUSD > 0 ? ((prices[5] - todayUSD) / todayUSD) * 100 : 0;
     let verdict;
@@ -13079,10 +13110,10 @@ function renderMarketplaceScan(card, pullCost, desirability) {
   const rawPriceUSD = getCurrentPrice(card);
   const grades = [
     { label: 'Raw',    g: 'raw', todayUSD: rawPriceUSD || (psa10Price * 0.10) },
-    { label: 'PSA 7',  g: 7,     todayUSD: estimateGradePrice(card, 7, psa10Price) },
-    { label: 'PSA 8',  g: 8,     todayUSD: estimateGradePrice(card, 8, psa10Price) },
-    { label: 'PSA 9',  g: 9,     todayUSD: estimateGradePrice(card, 9, psa10Price) },
-    { label: 'PSA 10', g: 10,    todayUSD: estimateGradePrice(card, 10, psa10Price) },
+    { label: 'PSA 7',  g: 7,     todayUSD: gradePriceUSD(card, 7, psa10Price) },
+    { label: 'PSA 8',  g: 8,     todayUSD: gradePriceUSD(card, 8, psa10Price) },
+    { label: 'PSA 9',  g: 9,     todayUSD: gradePriceUSD(card, 9, psa10Price) },
+    { label: 'PSA 10', g: 10,    todayUSD: gradePriceUSD(card, 10, psa10Price) },
   ];
 
   const rows = grades.map(row => {
@@ -14402,10 +14433,10 @@ async function fetchLiveDeals(card, opts) {
   // Define each grade tab with its fair-value anchor.
   const grades = [
     { key: 'raw',   label: 'Raw',    queryGrade: 'Raw',    workerGrade: 'raw', fairUSD: rawPriceUSD || (psa10Price * (PSA_RATIOS[1] || 0.022) * 5) },
-    { key: 'psa7',  label: 'PSA 7',  queryGrade: 'PSA 7',  workerGrade: '7',   fairUSD: psa10Price * (PSA_RATIOS[7]  || 0.11) },
-    { key: 'psa8',  label: 'PSA 8',  queryGrade: 'PSA 8',  workerGrade: '8',   fairUSD: psa10Price * (PSA_RATIOS[8]  || 0.18) },
-    { key: 'psa9',  label: 'PSA 9',  queryGrade: 'PSA 9',  workerGrade: '9',   fairUSD: psa10Price * (PSA_RATIOS[9]  || 0.35) },
-    { key: 'psa10', label: 'PSA 10', queryGrade: 'PSA 10', workerGrade: '10',  fairUSD: psa10Price },
+    { key: 'psa7',  label: 'PSA 7',  queryGrade: 'PSA 7',  workerGrade: '7',   fairUSD: gradePriceUSD(card, 7, psa10Price) },
+    { key: 'psa8',  label: 'PSA 8',  queryGrade: 'PSA 8',  workerGrade: '8',   fairUSD: gradePriceUSD(card, 8, psa10Price) },
+    { key: 'psa9',  label: 'PSA 9',  queryGrade: 'PSA 9',  workerGrade: '9',   fairUSD: gradePriceUSD(card, 9, psa10Price) },
+    { key: 'psa10', label: 'PSA 10', queryGrade: 'PSA 10', workerGrade: '10',  fairUSD: gradePriceUSD(card, 10, psa10Price) },
   ];
 
   // Reset placeholders
@@ -14817,10 +14848,11 @@ function computeHoldCore(card) {
   const rawRoi = rawEntryUSD_hc > 0 ? (rawProfitUSD / rawEntryUSD_hc) * 100 : 0;
 
   // Strategy 2 — Buy Raw + Grade (EV across grade outcomes)
-  const psa7Yr5  = projectGradePrice(card, 7,  estimateGradePrice(card, 7,  psa10Price), 5);
-  const psa8Yr5  = projectGradePrice(card, 8,  estimateGradePrice(card, 8,  psa10Price), 5);
-  const psa9Yr5  = projectGradePrice(card, 9,  estimateGradePrice(card, 9,  psa10Price), 5);
-  const psa10Yr5 = projectGradePrice(card, 10, psa10Price, 5);
+  const rungs = gradeLadderUSD(card, psa10Price, 'unlimited');
+  const psa7Yr5  = projectGradePrice(card, 7,  rungs[7].usd,  5);
+  const psa8Yr5  = projectGradePrice(card, 8,  rungs[8].usd,  5);
+  const psa9Yr5  = projectGradePrice(card, 9,  rungs[9].usd,  5);
+  const psa10Yr5 = projectGradePrice(card, 10, rungs[10].usd, 5);
   const subgemEV =
       SUBGEM_DISTRIBUTION[9]      * psa9Yr5
     + SUBGEM_DISTRIBUTION[8]      * psa8Yr5
@@ -14833,21 +14865,8 @@ function computeHoldCore(card) {
   const gradeRoi = gradeCost > 0 ? (gradeProfit / gradeCost) * 100 : 0;
 
   // Strategies 3-12 — Buy graded at each PSA tier (1–10)
-  // Prefer live PriceCharting grade prices over ratio-based estimates when available.
-  const _hcLp = (typeof livePrice !== 'undefined' && livePrice && selectedCard && card.i === selectedCard.i)
-    ? livePrice
-    : ((typeof getCachedPrice === 'function') ? (getCachedPrice(card.i) || {}) : {});
   const gradedStrategies = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(g => {
-    const liveUSD = _liveGradeUSD(_hcLp, g);
-    // Same source order as the card page: Collectr, then PriceCharting, then
-    // the ratio. This path skipped Collectr entirely, so on any card Collectr
-    // covers and PriceCharting does not — most of the modern catalogue — every
-    // rung Standouts ranked was the estimate.
-    const collectrUSD = (typeof _collectrGradeUSD === 'function') ? _collectrGradeUSD(card, g, 'unlimited') : 0;
-    const baseUSD = collectrUSD > 0 ? collectrUSD
-                  : liveUSD > 0 ? liveUSD
-                  : estimateGradePrice(card, g, psa10Price);
-    const estimated = !(collectrUSD > 0) && !(liveUSD > 0);
+    const { usd: baseUSD, estimated } = rungs[g];
     const slabShipUSD = estimateUkSlabShipping(baseUSD * fx) / fx;
     const today = baseUSD + slabShipUSD;
     const yr5 = projectGradePrice(card, g, baseUSD, 5);
@@ -15642,10 +15661,19 @@ function renderHoldStrategy(card) {
   const rawRoi = rawEntryUSD > 0 ? (rawProfitUSD / rawEntryUSD) * 100 : 0;
 
   // ----- Strategy 2: Buy Raw + Grade (EV across grades) -----
-  const psa7Yr5  = projectGradePrice(card, 7,  estimateGradePrice(card, 7,  psa10Price), 5);
-  const psa8Yr5  = projectGradePrice(card, 8,  estimateGradePrice(card, 8,  psa10Price), 5);
-  const psa9Yr5  = projectGradePrice(card, 9,  estimateGradePrice(card, 9,  psa10Price), 5);
-  const psa10Yr5 = projectGradePrice(card, 10, psa10Price, 5);
+  // A copy that comes back a PSA 7 is worth what a PSA 7 sells for, so this
+  // route and the "buy it graded" rows read the same ladder.
+  // Resolve pop cache early — needed for both projection discount and badge
+  // display. Follows the selected print: the tiles are already showing that
+  // print's prices, so they must show that print's population too.
+  const _holdCachedPop = card.i
+    ? (_popDataCache.get(popIdFor(card.i, _holdVariantEligible ? _holdStratVariant : 'unlimited')) || null)
+    : null;
+  const rungs = gradeLadderUSD(card, psa10Price, _holdVariantEligible ? _holdStratVariant : 'unlimited');
+  const psa7Yr5  = projectGradePrice(card, 7,  rungs[7].usd,  5, _holdCachedPop);
+  const psa8Yr5  = projectGradePrice(card, 8,  rungs[8].usd,  5, _holdCachedPop);
+  const psa9Yr5  = projectGradePrice(card, 9,  rungs[9].usd,  5, _holdCachedPop);
+  const psa10Yr5 = projectGradePrice(card, 10, rungs[10].usd, 5, _holdCachedPop);
   const subgemEV =
       SUBGEM_DISTRIBUTION[9]       * psa9Yr5
     + SUBGEM_DISTRIBUTION[8]       * psa8Yr5
@@ -15711,7 +15739,7 @@ function renderHoldStrategy(card) {
     if (o.grade < 10 && o.grade >= 7) {
       const transitions = CRACK_RESUB_TRANSITIONS[o.grade];
       // Today's slabbed price for THIS grade — what flipping it would realise.
-      const flipTodayUSD = estimateGradePrice(card, o.grade, psa10Price);
+      const flipTodayUSD = rungs[o.grade].usd;
       const flipNetUSD = flipTodayUSD * (1 - BUY_SELL_FRICTION);
       // EV of cracking: sum P(newGrade) * todayPrice(newGrade)
       let crackGrossUSD = 0;
@@ -15719,7 +15747,7 @@ function renderHoldStrategy(card) {
         const newG = +newGStr;
         const priceUSD = newG <= 6
           ? rawUSD                                              // ≤PSA 6 trades like raw
-          : estimateGradePrice(card, newG, psa10Price);
+          : rungs[newG].usd;
         crackGrossUSD += p * priceUSD;
       });
       // Net out: friction, another grading fee, crack-damage haircut, wait discount.
@@ -15739,50 +15767,15 @@ function renderHoldStrategy(card) {
 
   // ----- Strategies 3-6: Buy (or Keep) graded at each PSA tier -----
   // Always computed — PSA 1–10 tiles appear alongside ACE and raw.
-  // Prefer live PriceCharting grade prices over ratio-based estimates when available.
-  let _rhsLp = (_livePriceVariant && selectedCard && card.i === selectedCard.i)
-    ? _livePriceVariant
-    : (livePrice && selectedCard && card.i === selectedCard.i)
-    ? livePrice
-    : (getCachedPrice(card.i) || {});
-  // Variant override: use cached 1st Ed / Shadowless sub-grade prices when a variant is selected.
-  if (_holdVariantEligible && _holdStratVariant !== 'unlimited') {
-    const _vdSub = _holdStratVariant === '1sted' ? _getCached1edPrice(card.i) : _getCachedShadowlessPrice(card.i);
-    if (_vdSub?.pcPsa10 > 0) _rhsLp = _vdSub;
-  }
-  // Resolve pop cache early — needed for both projection discount and badge
-  // display. Follows the selected print: the tiles are already showing that
-  // print's prices, so they must show that print's population too.
-  const _holdCachedPop = card.i
-    ? (_popDataCache.get(popIdFor(card.i, _holdVariantEligible ? _holdStratVariant : 'unlimited')) || null)
-    : null;
-
   const gradedStrategies = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(g => {
     // Owning a 1st Edition PSA 8 says nothing about the Unlimited PSA 8, so the
     // slab only counts as held while the tiles are showing its own print.
     const _shownPrint  = _holdVariantEligible ? _holdStratVariant : 'unlimited';
     const isOwnedSlab = slabAcq && slabAcq.grade === g && (slabAcq.variant || 'unlimited') === _shownPrint;
-    const liveUSD_r = _liveGradeUSD(_rhsLp, g);
-    // An override is the user's correction of what this grade actually clears
-    // at, so it is the best market figure available and the projection has to
-    // grow from it. Left out, growth was projected from the ratio estimate
-    // instead — and that estimate is a fixed percentage of the PSA 10 price,
-    // which breaks down on cards whose PSA 10 carries an extreme scarcity
-    // premium. On Shadowless Base Set Mewtwo it valued a PSA 3 at £415 against
-    // a corrected £49, and reported the gap between the two as an 854% return.
-    const _ovrGBP = (getHoldOverridesForCard(overrideIdFor(card, _shownPrint)) || {})['psa' + g];
-    const _collectrUSD = _collectrGradeUSD(card, g, _shownPrint);
-    // Your own correction wins, then Collectr, then PriceCharting, then the
-    // ratio estimate as a last resort.
-    const baseUSD = _ovrGBP > 0 ? _ovrGBP / fx
-                  : _collectrUSD > 0 ? _collectrUSD
-                  : liveUSD_r > 0 ? liveUSD_r
-                  : estimateGradePrice(card, g, psa10Price);
-    const _fromCollectr = !(_ovrGBP > 0) && _collectrUSD > 0;
-    // Nothing priced this rung — it is psa10 x a fixed ratio, a model output
-    // with no sale behind it. Worth showing on the card page next to the ones
-    // that are real, never worth recommending as a buy.
-    const _estimated = !(_ovrGBP > 0) && !(_collectrUSD > 0) && !(liveUSD_r > 0);
+    // Nothing sold at this rung means `estimated`: worth showing next to the
+    // ones that are real, never worth recommending as a buy.
+    const { usd: baseUSD, src: _src, estimated: _estimated } = rungs[g];
+    const _fromCollectr = _src === 'collectr';
     const _gradeExists = _estimated ? collectrGradeExists(card, g, _shownPrint) : null;
     const slabShipGBP = isOwnedSlab ? 0 : estimateUkSlabShipping(baseUSD * fx);
     // For owned slabs: cost basis is what was paid; projections still anchor to current market.
@@ -16399,7 +16392,7 @@ function renderHoldStrategy(card) {
     // The bottom row is "PSA 6 or lower", so it never counts as reaching a PSA 6.
     const beOdds = be ? gradeOutcomes.filter(o => o.grade >= Math.max(7, be.grade)).reduce((a, o) => a + (o.prob || 0), 0) : 0;
     const measured = gemRateIsMeasured(card, _holdVariantEligible ? _holdStratVariant : 'unlimited');
-    const sellNow = o => (o.grade === 10 ? psa10Price * (1 - BUY_SELL_FRICTION) : o.flipNetUSD != null ? o.flipNetUSD : rawUSD * (1 - BUY_SELL_FRICTION)) - gradeCost;
+    const sellNow = o => (o.grade === 10 ? rungs[10].usd * (1 - BUY_SELL_FRICTION) : o.flipNetUSD != null ? o.flipNetUSD : rawUSD * (1 - BUY_SELL_FRICTION)) - gradeCost;
     const crack = gradeOutcomes.filter(o => o.nextMove === 'crack');
     const signCls = v => v > 0 ? 'is-up' : v < 0 ? 'is-down' : '';
     outcomeHost.innerHTML = `
@@ -16410,7 +16403,7 @@ function renderHoldStrategy(card) {
       <table class="ladder routes"><thead><tr><th>Comes back</th><th>Odds</th><th>Sell then</th><th class="if-open">After 5 years</th><th>Return</th></tr></thead><tbody>
       ${gradeOutcomes.map(o => {
         const now = sellNow(o) * fx, later = o.profitUSD * fx, roi = Math.round(o.roi);
-        return `<tr><td><span class="ladder-g">${o.label}</span></td>
+        return `<tr><td><span class="ladder-g">${o.label}</span>${o.grade >= 7 && rungs[o.grade].estimated ? '<span class="rt-tag is-warn" title="Nobody has sold one at this grade, so this is worked out from the grades either side.">Estimate</span>' : ''}</td>
           <td><span class="rt-bar" aria-hidden="true"><i style="width:${Math.max(2, o.prob * 100)}%"></i></span>${(o.prob * 100).toFixed(0)}%</td>
           <td class="${signCls(now)}">${_signedGBP(now)}</td><td class="if-open ${signCls(later)}">${_signedGBP(later)}</td>
           <td class="${signCls(roi)}">${_signPct(Math.min(999, roi))}</td></tr>`;
@@ -17247,6 +17240,7 @@ function setupPriceSync() {
   sel('psClearCache')?.addEventListener('click', () => {
     if (_psState.running) return;
     _priceCache = {};
+    try { localStorage.removeItem(DAILY_PRICES_KEY); } catch {}
     clearPriceSeen();
     psSetLastSync(0);
     psUpdateStats();
@@ -19885,13 +19879,9 @@ function _hvgShadowlessLadder(card) {
   const pd = _getCachedShadowlessPrice(card.i);
   if (!pd || !(pd.pcPsa10 > 0)) return { rawGBP: 0, ladder: [] };
   const psa10gbp = usdToGbp(pd.pcPsa10);
-  const ladder = [];
-  for (const g of [10, 9, 8, 7, 6, 5]) {
-    const key = g === 10 ? 'pcPsa10' : `pcPsa${g}`;
-    const usd = pd[key] || 0;
-    if (usd > 0) ladder.push({ g, gbp: usdToGbp(usd) });
-    else if (psa10gbp > 0) ladder.push({ g, gbp: psa10gbp * (PSA_RATIOS[g] || 0) });
-  }
+  const sold = {};
+  for (let g = 1; g <= 10; g++) sold[g] = _liveGradeUSD(pd, g);
+  const ladder = [10, 9, 8, 7, 6, 5].map(g => ({ g, gbp: usdToGbp(sold[g] || _estimateRung(card, sold, g, pd.pcPsa10)) }));
   return { rawGBP: pd.pcUngraded > 0 ? usdToGbp(pd.pcUngraded) : psa10gbp * 0.08, ladder };
 }
 
@@ -19944,13 +19934,9 @@ function _hvg1edLadder(card) {
   const pd = _getCached1edPrice(card.i);
   if (!pd || !(pd.pcPsa10 > 0)) return { rawGBP: 0, ladder: [] };
   const psa10gbp = usdToGbp(pd.pcPsa10);
-  const ladder = [];
-  for (const g of [10, 9, 8, 7, 6, 5]) {
-    const key = g === 10 ? 'pcPsa10' : `pcPsa${g}`;
-    const usd = pd[key] || 0;
-    if (usd > 0) ladder.push({ g, gbp: usdToGbp(usd) });
-    else if (psa10gbp > 0) ladder.push({ g, gbp: psa10gbp * (PSA_RATIOS[g] || 0) });
-  }
+  const sold = {};
+  for (let g = 1; g <= 10; g++) sold[g] = _liveGradeUSD(pd, g);
+  const ladder = [10, 9, 8, 7, 6, 5].map(g => ({ g, gbp: usdToGbp(sold[g] || _estimateRung(card, sold, g, pd.pcPsa10)) }));
   // Prefer this print's own raw price now that it is fetched; the 10% of
   // PSA 10 rule was only ever a stand-in for not having one.
   const rawGBP = pd.pcUngraded > 0 ? usdToGbp(pd.pcUngraded) : psa10gbp * 0.1;
@@ -20053,7 +20039,7 @@ function _buildGradeItems(sourceItems) {
     const ace10GBP   = aceData['10'] ? usdToGbp(aceData['10']) : p10GBP * 0.75;
     const aceProfit  = ace10GBP - rawGBP - aceFeeBase;
     const aceROI     = (aceProfit / (rawGBP + aceFeeBase)) * 100;
-    const p9USD      = (priceData?.pcPsa9 && priceData.pcPsa9 > 0) ? priceData.pcPsa9 : estimateGradePrice(card, 9, p10USD);
+    const p9USD      = gradePriceUSD(card, 9, p10USD);
     const psa9GBP    = usdToGbp(p9USD);
     const psa9Profit = psa9GBP - rawGBP - psaFeeGBP;
     const psa9ROI    = (psa9Profit / (rawGBP + psaFeeGBP)) * 100;
@@ -20946,7 +20932,7 @@ function urScanGrade(fmt) {
     // of PSA 1-5 has the strongest underrated score.
     let best = null;
     for (const g of grades) {
-      const todayUsd = estimateGradePrice(c, g, psa10);
+      const todayUsd = gradePriceUSD(c, g, psa10);
       if (todayUsd < 4) continue;
       const effectiveUsd = todayUsd + UR_GRADING_COST_USD; // honest cost-of-acquisition
       if (_urGbpFromUsd(effectiveUsd) > getMaxBudgetGBP()) continue;
@@ -21368,7 +21354,7 @@ function renderHoldOverridePanel(card) {
     }
     if (!psa10USD) return null;
     if (g === 10) return psa10USD * fx;
-    if (typeof estimateGradePrice === 'function') return estimateGradePrice(card, g, psa10USD) * fx;
+    if (typeof gradePriceUSD === 'function') return gradePriceUSD(card, g, psa10USD) * fx;
     return null;
   }
   // Says whether the reference beside each box is this print's own price or an
@@ -21861,6 +21847,7 @@ function syncApplyPayload(payload, mode) {
     // Reset seen set and price cache so next read re-fetches from D1
     _priceSeen = null;
     _priceCache = {};
+    try { localStorage.removeItem(DAILY_PRICES_KEY); } catch {}
   } catch {}
   // Re-inject user-added cards that arrived from another device, then rebuild
   // the search index so they appear immediately without a page reload.
@@ -24256,9 +24243,9 @@ function renderStandouts() {
         const copiesNeeded   = Math.ceil(1 / effectiveGemRate);
 
         // Subgem resale per non-10 submission (weighted by SUBGEM_DISTRIBUTION)
-        const psa9SaleGBP  = estimateGradePrice(card, 9, psa10USD) * fx * (1 - BUY_SELL_FRICTION);
-        const psa8SaleGBP  = estimateGradePrice(card, 8, psa10USD) * fx * (1 - BUY_SELL_FRICTION);
-        const psa7SaleGBP  = estimateGradePrice(card, 7, psa10USD) * fx * (1 - BUY_SELL_FRICTION);
+        const psa9SaleGBP  = gradePriceUSD(card, 9, psa10USD) * fx * (1 - BUY_SELL_FRICTION);
+        const psa8SaleGBP  = gradePriceUSD(card, 8, psa10USD) * fx * (1 - BUY_SELL_FRICTION);
+        const psa7SaleGBP  = gradePriceUSD(card, 7, psa10USD) * fx * (1 - BUY_SELL_FRICTION);
         const rawSaleGBP   = rawGBP * (1 - BUY_SELL_FRICTION);
         const subgemPerSub = SUBGEM_DISTRIBUTION[9] * psa9SaleGBP
                            + SUBGEM_DISTRIBUTION[8] * psa8SaleGBP
@@ -24833,7 +24820,7 @@ function _wtbSearchWithSig(sig) {
     let dealScore = 0, bestGrade = null, bestGbp = 0, ladder = null;
 
     if (isVintage) {
-      // Use same price source as Hold Strategy: getPsa10Anchor × estimateGradePrice
+      // Use same price source as Hold Strategy: getPsa10Anchor × gradePriceUSD
       const anchor = getPsa10Anchor(card);
       const psa10USD = anchor.usd;
       if (!(psa10USD > 0)) continue; // no PSA 10 basis — can't price any grade
@@ -24841,7 +24828,7 @@ function _wtbSearchWithSig(sig) {
       // Pre-compute GBP estimate for each grade via Hold Strategy model
       const gradeEstGBP = {};
       for (const g of VINTAGE_GRADES) {
-        const usd = estimateGradePrice(card, g, psa10USD);
+        const usd = gradePriceUSD(card, g, psa10USD);
         if (usd > 0) gradeEstGBP[g] = usdToGbp(usd);
       }
 
@@ -25146,7 +25133,7 @@ async function _showCardAiOverlay(card) {
   const gradePrices = {};
   if (anchor.usd > 0) {
     for (const g of [10, 9, 8, 7]) {
-      const gbp = usdToGbp(estimateGradePrice(card, g, anchor.usd));
+      const gbp = usdToGbp(gradePriceUSD(card, g, anchor.usd));
       if (gbp > 0) gradePrices['PSA ' + g] = fmtGBPDirect(gbp);
     }
   }

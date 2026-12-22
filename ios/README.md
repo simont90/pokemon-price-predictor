@@ -35,7 +35,8 @@ What the shell supplies, because WKWebView does not do it on its own:
   schedules it each time the app is backgrounded. When iOS runs it (its
   choice of moment, roughly 30 seconds), the shell calls the site's
   `pkmBackgroundRefresh()`, which pulls the prices the worker fetched
-  overnight and starts the daily refresh if due. It only reaches a page
+  overnight and starts the daily refresh (watchlist and recently opened
+  cards) if due. It only reaches a page
   still in memory; after iOS terminates the app, the same pull happens on
   launch instead. Controlled by Settings → General → Background App Refresh.
   Does not run in the Simulator — on a device, pause in Xcode and run

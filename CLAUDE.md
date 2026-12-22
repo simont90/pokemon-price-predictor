@@ -554,6 +554,24 @@ stars. Dark Charizard scored under Dark Dragonite in its own set.
 Do not describe anything as failing to qualify as a "Secret Rare" — the official
 product guide does not list it as a rarity tier.
 
+## One price per grade, asked for in one place
+
+`gradeLadderUSD(card, psa10USD, variant)` is the only answer to "what does a
+PSA 7 go for" (`gradePriceUSD` for a single grade): your correction, Collectr,
+PriceCharting, then an estimate marked `estimated`. Never multiply a PSA 10
+price by `PSA_RATIOS` at a call site.
+
+The ratio had spread to twelve places. The grading table, the eBay scan's fair
+values, the price targets, the 5-year chart and the AI's card facts all priced
+PSA 7 to 9 as a fixed share of the PSA 10 while the buy table read real sales.
+On EX Legend Maker Mew ex (PSA 10 £68,104) the same page said a PSA 7 costs
+£691 and that a raw copy coming back a PSA 7 makes £6,284.
+
+An unsold grade is interpolated between its sold neighbours, or scaled from the
+nearest sold one. The ratio straight from the PSA 10 is only used when the
+PSA 10 is the only price there is. `computeHoldCore` passes `'unlimited'`
+because it is print-blind.
+
 ## Popularity is a vote, and the vote is counted
 
 A character collectors keep buying is a character the Pokemon Company keeps
@@ -754,6 +772,14 @@ was invisible in normal use:
   panel, one per card. Entry animations fill `backwards`; no layer hacks.
 - **No backdrop-filter inside a backdrop-filtered panel.** It can only blur
   the panel's own fill. See the end of style.css.
+- **The daily refresh is the watchlist plus recently opened cards** (owner's
+  decision, Dec 2026): `_dailyRefreshIds()`, once after 06:00 GMT, last 100
+  opened. It used to walk all 26k cards from the phone at several requests
+  each, and closing the app threw the result away. Never put the catalogue back
+  in it. Cards outside it are priced by the worker (`fetchBatchPrices`) or on
+  opening. `_priceCache` is memory only except for these cards, which are kept
+  in `daily-prices-v1` (device-local). An empty list, or being offline, must
+  not mark the day as done, or a new device skips its first refresh.
 - **Don't rebuild what has not changed.** The Pokédex grid (1,025 cells) is
   skipped on revisit via `_pdxGridSig()`, and its cells use
   `content-visibility: auto`. `go()` must not force a layout (`offsetWidth`).
