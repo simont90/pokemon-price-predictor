@@ -7539,6 +7539,8 @@ async function _alTest() {
   if (d && d.reason === 'no phone is registered') { await alertsSend({ force: true }); await new Promise(r => setTimeout(r, 2500)); d = await go(); }
   if (d && d.sent) return 'Apple accepted it. It should arrive in a few seconds. If it does not, check that a Focus is not on and that banners are allowed for this app in iPhone Settings.';
   if (d && d.reason === 'no phone is registered') return 'The worker has not caught up with this phone yet. Try again in a minute.';
+  if (d && /BadEnvironmentKey/.test(d.reason)) return 'Apple says your push key only works for test builds. Make a Production key at developer.apple.com, then run the setup script on your Mac again.';
+  if (d && d.reason === 'InvalidProviderToken') return 'Apple does not recognise the push key. Run the setup script on your Mac again.';
   if (d) return `Apple or the worker said no: ${d.reason || 'no reason given'}.`;
   return _alErr === 'account' ? 'It did not go: sign in under Account first.' : 'It did not go: the worker did not answer.';
 }

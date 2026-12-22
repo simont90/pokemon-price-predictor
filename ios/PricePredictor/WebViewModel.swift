@@ -110,8 +110,23 @@ final class WebViewModel: NSObject, ObservableObject {
     }
 
     @objc private func handleRefresh(_ sender: UIRefreshControl) {
-        webView.reload()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { sender.endRefreshing() }
+        // Let the page settle back before reloading. Reloading while the control
+        // still held it down left it about 86 points too low on an opened Duo.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            sender.endRefreshing()
+            try? await Task.sleep(for: .milliseconds(400))
+            self?.webView.reload()
+        }
+    }
+
+    /// Puts a page that was left pulled down back at the top. The shell never
+    /// sets an inset of its own, so any left over belongs to the refresh control.
+    private func settleScroll() {
+        let scroll = webView.scrollView
+        if scroll.isTracking || scroll.isDecelerating || scroll.refreshControl?.isRefreshing == true { return }
+        if scroll.contentInset.top != 0 { scroll.contentInset.top = 0 }
+        if scroll.contentOffset.y < 0 { scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: 0), animated: false) }
     }
 
     // MARK: Background App Refresh
@@ -241,6 +256,7 @@ extension WebViewModel: WKNavigationDelegate {
         hasLoadedOnce = true
         lastGeometryJS = ""   // a new document has none of the old attributes
         pushStatusBarGeometry()
+        settleScroll()
         AlertsBridge.shared.pageDidLoad()
     }
 

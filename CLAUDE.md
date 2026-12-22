@@ -16,11 +16,12 @@ GitHub into a container that is reclaimed after inactivity. Consequences:
   `*.workers.dev` (see Worker editing rules).
 - The iOS app (`ios/PricePredictor.xcodeproj`) is a WKWebView shell around
   the live site, so web changes reach it with no rebuild. Its Swift can be
-  edited here but **not built or run** — the owner builds it in Xcode on the
-  Mac mini from a fresh clone (see `ios/README.md`).
+  edited here but **not built or run**. Xcode Cloud builds it: the "Internal
+  TestFlight Build" workflow archives and sends it to TestFlight (build 19,
+  22/12/2026, was the first). A workflow with only a Build action compiles the
+  app and sends nothing, which is how the phone stayed on build 1 for weeks.
 
-- **Background App Refresh (added Nov 2026, not yet built or run on a
-  device).** The shell declares the `fetch` background mode and calls the
+- **Background App Refresh (added Nov 2026, on the phone since build 19).** The shell declares the `fetch` background mode and calls the
   site's `window.pkmBackgroundRefresh()` from a `BGAppRefreshTask`. That
   function is part of the contract with the app: keep its name, keep it
   returning a promise, and keep it inside iOS's ~30 second window. Details
@@ -403,7 +404,9 @@ The worker is a single file: `worker-paste-this.js` in this repo. To change it:
   in with Apple audiences (default: `com.simontariq.pokepredictor`,
   `com.simontariq.pokepredictor.web`).
 - `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` — Apple push key (the .p8 file's
-  contents), its ID and the team. Set by `tools/setup-alerts.sh`. Without them
+  contents), its ID and the team. Must be a **Production** key: TestFlight uses
+  Apple's live service, and a Sandbox one is refused with
+  `BadEnvironmentKeyInToken`. Set by `tools/setup-alerts.sh`, which checks it. Without them
   the scan still runs and its finds show in Ideas → Pickups. `APNS_TOPIC`
   optionally overrides the bundle id.
 - `POKEMONTCG_API_KEY` — optional. pokemontcg.io rate-limits Cloudflare's

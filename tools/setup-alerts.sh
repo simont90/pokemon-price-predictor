@@ -5,7 +5,8 @@
 #
 # Before running it, create the key at developer.apple.com > Certificates,
 # Identifiers & Profiles > Keys > +, tick Apple Push Notifications service
-# (APNs), and download it. The file is found in Downloads by itself. To say
+# (APNs), press Configure and choose Production, and download it. A Sandbox key
+# only reaches builds run from Xcode, never ones from TestFlight. The file is found in Downloads by itself. To say
 # which one, or your team ID, pass them:
 #
 #   bash tools/setup-alerts.sh ~/Downloads/AuthKey_ABC1234567.p8 TEAMID1234
@@ -29,6 +30,13 @@ team="${2:-$(sed -n 's/.*DEVELOPMENT_TEAM = "\{0,1\}\([A-Z0-9]\{10\}\)"\{0,1\};.
 [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || stop "the team ID should be 10 letters and numbers."
 
 echo "Key $key_id, team $team."
+case "$(node tools/check-push-key.mjs "$key" "$key_id" "$team" 2>/dev/null || true)" in
+  BadDeviceToken) echo "Apple accepts this key." ;;                # the made-up phone was refused, not the key
+  BadEnvironmentKey*) stop "Apple says this key is for testing only (Sandbox), and TestFlight apps need a Production one. At developer.apple.com > Keys, press +, tick Apple Push Notifications service, press Configure and choose Production. Download it and run this again: the newest key in Downloads is used." ;;
+  InvalidProviderToken) stop "Apple does not recognise key $key_id for team $team. Check the key has not been revoked and belongs to that team." ;;
+  TopicDisallowed) stop "this key is not allowed to send to com.simontariq.pokepredictor. Make a Team Scoped one." ;;
+  *) echo "Could not check the key with Apple just now, carrying on." ;;
+esac
 echo "1 of 3  Installing the worker's parts"
 npm install --no-audit --no-fund --silent
 echo "2 of 3  Deploying the worker"
