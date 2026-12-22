@@ -4129,6 +4129,9 @@ function selectCard(id) {
   // skipped entirely when the card has no live price yet.
   try { renderCardPageHead(card); } catch {}
   try { _paintGemTile(card); } catch {}
+  // Not behind the live price: a source that refuses holds that up for 15 seconds.
+  // The pause is so that flicking past a card does not spend a lookup on it.
+  setTimeout(() => { if (selectedCard === card) try { ensureCollectrData(card); } catch {} }, 1000);
   try { renderPriceHistory(card); } catch {}
   updateRipOrBuy(card, pullCost);
   updateSignal(card, pullCost, des.total);
