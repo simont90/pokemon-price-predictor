@@ -97,7 +97,7 @@ The app is built for the foldable as well as regular iPhones:
 
 ![iPhone Duo preview: Watchlist and a card, opened and closed](docs/iphone-duo-preview.png)
 
-*Headless browser render at Duo sizes (dark mode, buster `20261031b`) — not the iOS simulator; card art blocked in that environment.*
+*Headless browser render at Duo sizes (buster `20261222a`, sample prices), not the iOS simulator.*
 
 Checked in a cloud session by rendering the site headless at every Duo size
 (outer/inner × portrait/landscape, ½ and ⅓ Split View) with the camera inset
