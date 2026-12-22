@@ -47,6 +47,46 @@ the worker's `get_collection` / `get_collection_stats` MCP tools are gone.
 ask "do I own this?"; "no" is the right answer everywhere now. Don't
 reintroduce ownership features without the owner asking.
 
+## Screens, and what each width shows (Dec 2026)
+
+Five tabs: **Watchlist** (home), **Search** (also the card page), **Ideas**,
+**Ask**, **More** (a sheet: Budget, Vintage, Pokédex, Settings). Don't add a
+sixth tab or a second home for the same answer: Top 10 Value Picks, Top 50,
+Standouts, Discover and AI review were all merged into Ideas or Budget because
+each re-ranked the same cards. Old hashes still resolve through `go()`.
+
+- **One watchlist.** `pkm-wishlist` holds the card, its `grade`, `print` and
+  `targetGBP`; `pkm-watchlist-v1` keeps the alert state for the same ids.
+  `_wlUnify()` fills either side from the other without stamping an edit, so it
+  can't beat a newer list on the server. Always go through `addToWatchlist` /
+  `removeFromWatchlist` / `wlEntry`. Home groups it: Buy now, Getting close,
+  Watching.
+- **Card page tabs:** Overview, Listings, Strategy, Details. Overview is the
+  buy decision and must fit one screen. Grading lives in Strategy.
+- **Budget** is one row per month and restarts each calendar year
+  (`budgetMonths(year)`), then fits the watchlist into what is left.
+
+**Three width tiers, by width only.** The owner's rule: the data fits an opened
+iPhone Duo in portrait (626 × 890) without scrolling, and closing the Duo
+(466 × 678) hides the less important parts by itself.
+
+| Width | Layout |
+|---|---|
+| under 600 | compact: anything marked `.if-open` is hidden |
+| 600 and up | opened Duo: every column |
+| 821 and up | side navigation, card page in two columns |
+
+- Mark secondary columns, buttons and notes `.if-open`; never build a second
+  copy of a row for small screens.
+- Lists show as many rows as fit and offer "Show N more". `_fitRows(used, min)`
+  and `_fitList(rows, used)` work it out from the window size, so they never
+  force a layout. A new list page belongs in the `resize` handler beside them,
+  or it keeps the old row count after a fold.
+- Every card list uses the one row: `.wl-row` (`_ideaRowHtml`, `_finderRow`).
+- New styles go in the "App shell and page system" layer at the end of
+  style.css, with its tokens (`--fill`, `--line`, `--good`, `--bad`, `--warn`,
+  `--pad`). No emoji icons, no monospace labels, nothing under 12px.
+
 ## Project overview
 
 A single-page Pokémon TCG card valuation and collection app, GBP-first, with
@@ -76,8 +116,8 @@ budget-conscious, advanced JS/Node developer, deep Pokémon TCG knowledge.
 
 ```
 index.html              # All UI scaffolding. Bumps cache buster in two places.
-app.js                  # 10k+ lines, monolithic. All app logic, sync, MCP-irrelevant.
-style.css               # Single stylesheet, ~5k lines.
+app.js                  # ~25k lines, monolithic. All app logic, sync, MCP-irrelevant.
+style.css               # Single stylesheet, ~13k lines. The Dec 2026 layer at the end wins.
 data/cards-db.js        # 26k+ Pokémon cards (EN + JP), static.
 data/sets-db.js         # Set metadata (release date, pack counts, etc.).
 data/pokedex-db.js      # National Pokédex: normalised species name (EN + JP) → dex number.
@@ -367,15 +407,15 @@ prefix. Anything device-local (caches, last-seen timestamps) should NOT
 use the prefix.
 
 Known synced keys:
-- `pkm-wishlist` — wishlist.
-- `pkm-watchlist-v1` — live-tracked listings.
+- `pkm-wishlist` — the watchlist: card, `grade`, `print`, `targetGBP`.
+- `pkm-watchlist-v1` — alert state for the same cards (see Screens above).
 - `pkm-compare` — comparison shelf.
 - `pkm-mkt-reassignments` / `pkm-mkt-dismissals` — marketplace scan adjustments.
 - `pkm-counterpart-overrides-v1` — manual EN/JP card mapping.
 - `pkm-pc-overrides-v1` — PriceCharting URL overrides per card.
 - `pkm-user-cards-v1` / `pkm-card-overrides-v1` — user-edited card metadata.
 - `pkm-hold-overrides` — per-card grade-specific market price overrides.
-- `pkm-budget-max-gbp` — max per card budget slider value (GBP, or 99999 = no limit).
+- `pkm-budget-max-gbp` — "Max per card" on Ideas (GBP, or 99999 = no limit).
 - `pkm-ace-prices-v1` — per-card ACE Grading sold prices by grade (10/9/8/7), keyed by card ID.
 - `pkm-vintage-v1` — Vintage page targets: `{ targets: { cardId: { grade, owned } } }` (WOTC-era PSA hunt list).
 - `pkm-taste-recos-v1` — taste engine auto-adds: `{ cardId: { score, ts } }` — searched cards scoring ≥70 that joined the home recommendations.
@@ -545,9 +585,10 @@ game.
 
 ## Gold, Silver, Bronze: three answers, not three ranks of the same answer
 
-The hold tiles carry medals instead of the old Best pick / Collector pick pair.
+The Strategy and Overview tables mark medals in words (Best buy, Step up or
+Alternative, Cheapest way in) instead of the old Best pick / Collector pick pair.
 `_medalPicks()` computes them; `bestLongTermPick` is untouched underneath,
-because Standouts and the home signal still read it.
+because Ideas (By grade) and the home signal still read it.
 
 - **Gold — best buy.** The route clearing the 5-year opportunity-cost bar when
   one does, otherwise the strongest rung below the biggest cliff. Gold is
@@ -699,9 +740,9 @@ was invisible in normal use:
   (`_lsJSON()`, invalidated by a `Storage.prototype` patch). Anything called
   from `computeHoldCore` or `computeSignal` runs thousands of times per Home
   build: it must not sort, scan the catalogue, or `JSON.parse` localStorage.
-- **One catalogue scan, at idle.** `buildAllHomeRecos()` feeds both Top Picks
-  and the recommendations. Top Picks used to run its own, synchronously,
-  before first paint. They share `_recoCached`; `_recoBuildPending` stops
+- **One catalogue scan, at idle.** `buildAllHomeRecos()` feeds Home, Ideas
+  and Budget. Top Picks used to run its own, synchronously, before first
+  paint. They all share `_recoCached`; `_recoBuildPending` stops
   startup paths queueing several. Only the Refresh button builds on the spot.
 - **Nothing may animate while invisible.** The faded-out loading overlay kept
   its spinner running, and an SVG `<animate>` on the hidden PokeKnow page kept

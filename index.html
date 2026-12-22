@@ -25,9 +25,9 @@
   <link rel="preload" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" as="style" onload="this.onload=null;this.rel='stylesheet'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"></noscript>
   <!-- Preload large data files so they start downloading during head parse -->
-  <link rel="preload" href="data/cards-db.js?v=20261112c" as="script">
-  <link rel="preload" href="data/sets-db.js?v=20261112c" as="script">
-  <link rel="stylesheet" href="style.css?v=20261112c">
+  <link rel="preload" href="data/cards-db.js?v=20261222a" as="script">
+  <link rel="preload" href="data/sets-db.js?v=20261222a" as="script">
+  <link rel="stylesheet" href="style.css?v=20261222a">
 </head>
 <body>
   <!-- PWA navigation bar — only visible when running as installed standalone app.
@@ -46,25 +46,9 @@
   </nav>
 
   <div class="app">
-    <header class="header">
-      <div class="header-inner">
-        <button class="header-menu-btn" id="headerMenuBtn" type="button" aria-label="Menu" aria-expanded="false">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
-        </button>
-        <div class="logo">
-          <svg width="32" height="32" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Pokémon Price Predictor">
-            <circle cx="18" cy="18" r="17" stroke="currentColor" stroke-width="2"/>
-            <line x1="1" y1="18" x2="35" y2="18" stroke="currentColor" stroke-width="2"/>
-            <circle cx="18" cy="18" r="5" stroke="currentColor" stroke-width="2" fill="var(--bg)"/>
-            <circle cx="18" cy="18" r="2.5" fill="var(--accent)"/>
-          </svg>
-          <div>
-            <h1>Price Predictor</h1>
-            <p class="tagline">Live Market Data</p>
-          </div>
-        </div>
-        <!-- Hidden toggle buttons — kept in DOM for JS event listeners; UI access via ⋮ popup -->
-        <div class="header-right" style="display:none" aria-hidden="true">
+    <!-- Counters and toggles other code reads; not shown. Navigation is the tab
+         bar, and each page carries its own title. -->
+    <div class="app-state" id="appState" style="display:none" aria-hidden="true">
           <div class="fx-rate"><span class="fx-label">USD/GBP</span><span class="fx-value" id="fxValue">...</span></div>
           <button class="portfolio-toggle" id="wishlistToggle" title="Wishlist">
             <span class="portfolio-count" id="wishlistCount">0</span>
@@ -80,131 +64,65 @@
           </button>
           <button class="portfolio-toggle" id="quickLookupToggle" title="Quick Lookup"></button>
         </div>
-      </div>
-    </header>
 
-    <!-- Top-level Page Nav (Predict · Discover · Tools) -->
-    <nav class="page-nav" id="pageNav" aria-label="Section navigation">
-      <div class="nav-pill" id="navPill" aria-hidden="true"></div>
-      <div class="nav-hover-bubble" id="navHoverBubble" aria-hidden="true"></div>
+    <!-- Main navigation: bottom bar in portrait, side bar / Duo rail in landscape -->
+    <nav class="page-nav" id="pageNav" aria-label="Main">
       <button class="page-nav-btn" data-page="home" type="button">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-        <span>Home</span>
-        <span class="page-nav-sub">Wishlist · Alerts</span>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+        <span class="nav-lbl">Watchlist</span>
       </button>
       <button class="page-nav-btn" data-page="predict" type="button">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2.5"/><rect x="6.5" y="4.5" width="11" height="8" rx="1"/><circle cx="12" cy="17" r="2"/></svg>
-        <span>Cards</span>
-        <span class="page-nav-sub">Search · analyse a card</span>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+        <span class="nav-lbl">Search</span>
       </button>
-      <button class="page-nav-btn" data-page="discover" type="button">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
-        <span>Discover</span>
-        <span class="page-nav-sub">Underrated picks · scans</span>
+      <button class="page-nav-btn" data-page="ideas" type="button">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21.5h4"/><path d="M12 2.5a6.5 6.5 0 0 0-4 11.6c.7.6 1 1.2 1 1.9h6c0-.7.3-1.3 1-1.9a6.5 6.5 0 0 0-4-11.6z"/></svg>
+        <span class="nav-lbl">Ideas</span>
       </button>
-      <button class="page-nav-btn" data-page="standouts" type="button">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-        <span>Standouts</span>
-        <span class="page-nav-sub">Top picks · Grade signals</span>
+      <button class="page-nav-btn" data-page="know" type="button">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.8 8.8 0 0 1-3.8-.9L3 21l1.9-5.2A8.3 8.3 0 0 1 4 11.5 8.4 8.4 0 0 1 12.5 3 8.4 8.4 0 0 1 21 11.5z"/></svg>
+        <span class="nav-lbl">Ask</span>
       </button>
-      <button class="page-nav-btn" data-page="analysis" type="button">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l1.09 3.26L16.5 6.5l-3.26 1.09L12 11l-1.09-3.26L7.5 6.5l3.26-1.09z"/><path d="M19 14l.73 2.18L22 17l-2.18.73L19 20l-.73-2.18L16 17l2.18-.73z"/><circle cx="5" cy="19" r="1"/></svg>
-        <span>AI Analysis</span>
-        <span class="page-nav-sub">Portfolio intelligence</span>
-      </button>
-      <button class="page-nav-btn" data-page="pokedex" type="button">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/></svg>
-        <span>Pokédex</span>
-        <span class="page-nav-sub">1025 Pokémon · all languages</span>
-      </button>
-
-      <div class="nav-ctx-sep" id="navCtxSep" aria-hidden="true"></div>
-      <button class="nav-ctx-btn" id="navFilterCtx" type="button" aria-label="Filter">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
-      </button>
-
-      <!-- My Stuff — desktop sidebar only; hidden on mobile via CSS -->
-      <div class="nav-stuff-sep" aria-hidden="true"></div>
-      <button class="page-nav-btn nav-stuff-btn" id="sidebarMyStuff" type="button" aria-label="My Stuff" aria-expanded="false">
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
-        <span>My Stuff</span>
+      <button class="page-nav-btn" id="navMore" type="button" aria-haspopup="menu" aria-expanded="false">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></svg>
+        <span class="nav-lbl">More</span>
       </button>
     </nav>
 
-    <!-- popup menu — sibling of header so position:fixed resolves to viewport, not backdrop-filter container -->
+    <!-- More menu -->
     <div id="hdrPopup" class="hdr-popup" role="menu" aria-hidden="true">
-      <div class="hdr-popup-sec">MY STUFF</div>
-      <button class="hdr-popup-item" id="hmpWishlist" type="button">
-        <span class="hdr-popup-label">Wishlist <span class="hmp-badge" id="hmpWishlistBadge" style="display:none"></span></span>
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fd79a8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>
+      <div class="hdr-popup-sec">Browse</div>
+      <button class="hdr-popup-item" data-hmp-page="pokedex" type="button" role="menuitem">
+        <span class="hdr-popup-label">Pokédex</span><span class="more-desc">Every Pokémon and its cards</span>
       </button>
-      <button class="hdr-popup-item" id="hmpAlerts" type="button">
-        <span class="hdr-popup-label">Alerts <span class="hmp-badge hmp-badge-alert" id="hmpAlertsBadge" style="display:none"></span></span>
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#ff7675" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+      <button class="hdr-popup-item" data-hmp-page="vintage" type="button" role="menuitem">
+        <span class="hdr-popup-label">Vintage</span><span class="more-desc">WOTC sets with PSA prices</span>
       </button>
-      <button class="hdr-popup-item" id="hmpCompare" type="button">
-        <span class="hdr-popup-label">Compare <span class="hmp-badge" id="hmpCompareBadge" style="display:none"></span></span>
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#a29bfe" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M8 21H3v-5"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
+      <div class="hdr-popup-sec">Tools</div>
+      <button class="hdr-popup-item" id="hmpCompare" type="button" role="menuitem">
+        <span class="hdr-popup-label">Compare <span class="hmp-badge" id="hmpCompareBadge" style="display:none"></span></span><span class="more-desc">Two cards side by side</span>
       </button>
-      <button class="hdr-popup-item" id="hmpLookup" type="button">
-        <span class="hdr-popup-label">Quick Lookup</span>
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#636e72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <button class="hdr-popup-item" id="hmpLookup" type="button" role="menuitem">
+        <span class="hdr-popup-label">Price lookup</span><span class="more-desc">A card that is not in the database</span>
       </button>
-      <div class="hdr-popup-divider"></div>
-      <div class="hdr-popup-sec">GO TO</div>
-      <button class="hdr-popup-item" data-hmp-page="tools" type="button">
-        <span class="hdr-popup-label">Tools</span>
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#74b9ff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+      <button class="hdr-popup-item" data-hmp-page="budget" type="button" role="menuitem">
+        <span class="hdr-popup-label">Budget</span><span class="more-desc">What is left, and what it buys</span>
       </button>
-      <button class="hdr-popup-item" data-hmp-page="discover" type="button">
-        <span class="hdr-popup-label">Discover</span>
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fdcb6e" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
-      </button>
-      <button class="hdr-popup-item" data-hmp-page="budget" type="button">
-        <span class="hdr-popup-label">Budget</span>
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#00b894" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
-      </button>
-      <button class="hdr-popup-item" data-hmp-page="vintage" type="button">
-        <span class="hdr-popup-label">Vintage</span>
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#6c5ce7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-      </button>
-      <button class="hdr-popup-item" data-hmp-page="know" type="button">
-        <span class="hdr-popup-label">PokeKnow</span>
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#e17055" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      <div class="hdr-popup-sec">Settings</div>
+      <button class="hdr-popup-item" data-hmp-page="tools" type="button" role="menuitem">
+        <span class="hdr-popup-label">Settings</span><span class="more-desc">Account, sync, prices, display</span>
       </button>
     </div>
 
-    <!-- Backdrop for My Stuff popup on desktop -->
+    <!-- Backdrop for the More menu -->
     <div class="hmp-backdrop" id="hmpBackdrop" aria-hidden="true"></div>
-
-
-    <!-- Wishlist Panel (slide-in) -->
-    <section class="portfolio-panel wishlist-panel" id="wishlistPanel" style="display:none">
-      <div class="portfolio-header">
-        <h2>Wishlist <span class="wishlist-sub">Track target prices &amp; alerts</span></h2>
-        <div class="portfolio-actions">
-          <span class="portfolio-total" id="wishlistTotal">0 cards · £0</span>
-          <button class="portfolio-close" id="wishlistClose">✕</button>
-        </div>
-      </div>
-      <div class="portfolio-subheader">
-        <button class="pi-load-all" id="wishlistLoadAllGraphs" title="Load price history graph &amp; buy-window verdict for every card">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></svg>
-          Load all graphs
-        </button>
-        <span class="pi-load-status" id="wishlistLoadAllStatus"></span>
-      </div>
-      <div class="portfolio-list" id="wishlistList">
-        <div class="portfolio-empty">No wishlisted cards yet. Open a card and tap the heart icon to add it. Set a target price to get a BUY alert when the market drops below it.</div>
-      </div>
-    </section>
 
 
     
     <!-- Sync Panel (slide-in) — cross-device backup & restore -->
     <section class="portfolio-panel sync-panel" id="syncPanel" style="display:none">
       <div class="portfolio-header">
-        <h2>Cross-Device Sync <span class="wishlist-sub">Move your collection between Mac, iPhone &amp; iPad</span></h2>
+        <h2>Cross-Device Sync <span class="wishlist-sub">Keep your watchlist the same on every device</span></h2>
         <div class="portfolio-actions">
           <span class="portfolio-total" id="syncStatus">—</span>
           <button class="portfolio-close" id="syncClose">✕</button>
@@ -222,8 +140,8 @@
         <div class="sync-tab-content sync-tab-quick is-active" data-tab="quick">
           <!-- Personal Sync Code (set once, use on every device) -->
           <div id="qsPersonalSetup" class="qs-block">
-            <div class="qs-block-label">Your Sync Code</div>
-            <p class="sync-intro" style="margin:0 0 8px">Set a personal code once. Enter it on all your devices and tap Sync — data merges both ways.</p>
+            <div class="qs-block-label">Your sync code</div>
+            <p class="sync-intro" style="margin:0 0 8px">An alternative to signing in. Set a code once, enter it on your other devices, and tap Sync.</p>
             <button class="sync-btn sync-btn-primary qs-gen-btn" id="qsPersonalGenBtn" type="button">Generate my sync code</button>
             <div class="qs-divider" style="margin:10px 0"><span>or enter one you have</span></div>
             <div class="sync-field">
@@ -234,7 +152,7 @@
             <button class="sync-btn sync-btn-ghost" id="qsPersonalSetSaveBtn" type="button" disabled>Use this code</button>
           </div>
           <div id="qsPersonalActive" class="qs-block" style="display:none">
-            <div class="qs-block-label">Your Sync Code</div>
+            <div class="qs-block-label">Your sync code</div>
             <div class="qs-code-wrap">
               <div class="qs-code" id="qsPersonalCodeDisplay">—</div>
               <div class="qs-code-hint">Enter this code on your other devices and tap Sync</div>
@@ -331,16 +249,16 @@
 
           <!-- Not signed in -->
           <div id="authNotSignedIn" class="sync-auth-form">
-            <p class="sync-intro">Sign in to sync your collection automatically — no pair code needed. Your data is stored under your account on the same Cloudflare Worker.</p>
+            <p class="sync-intro">Sign in to keep your watchlist and settings the same on every device.</p>
             <button class="apple-signin-btn" id="authAppleBtn" type="button"><svg class="apple-signin-logo" viewBox="0 0 17 20" width="15" height="18" aria-hidden="true"><path fill="currentColor" d="M14.06 10.62c-.02-2.1 1.72-3.12 1.8-3.17-.98-1.43-2.5-1.63-3.04-1.65-1.29-.13-2.53.76-3.18.76-.66 0-1.67-.74-2.75-.72-1.41.02-2.72.82-3.44 2.09-1.47 2.55-.38 6.32 1.05 8.39.7 1.01 1.53 2.15 2.62 2.11 1.05-.04 1.45-.68 2.72-.68 1.27 0 1.63.68 2.74.66 1.13-.02 1.85-1.03 2.54-2.05.8-1.17 1.13-2.31 1.15-2.37-.03-.01-2.2-.84-2.21-3.37zM11.98 4.45c.58-.7.97-1.68.86-2.65-.83.03-1.84.55-2.44 1.25-.53.62-1 1.62-.88 2.57.93.07 1.88-.47 2.46-1.17z"/></svg><span>Sign in with Apple</span></button>
             <div class="sync-auth-or"><span>or use a username</span></div>
             <div class="sync-field">
               <label for="authUsername">Username</label>
-              <input id="authUsername" type="text" class="sync-input" placeholder="3–32 chars" autocomplete="username" maxlength="32">
+              <input id="authUsername" type="text" class="sync-input" placeholder="3 to 32 characters" autocomplete="username" maxlength="32">
             </div>
             <div class="sync-field">
               <label for="authPassword">Password</label>
-              <input id="authPassword" type="password" class="sync-input" placeholder="min 8 characters" autocomplete="current-password">
+              <input id="authPassword" type="password" class="sync-input" placeholder="At least 8 characters" autocomplete="current-password">
             </div>
             <div class="sync-cloud-actions">
               <button class="sync-btn sync-btn-primary" id="authLoginBtn" type="button">Sign in</button>
@@ -430,26 +348,6 @@
             <button class="sync-btn" id="syncDownloadWorker" type="button">Download worker.js</button>
           </details>
         </div>
-      </div>
-    </section>
-
-    <!-- Watchlist Alerts Panel (slide-in) — cards you're keeping an eye on that
-         have crossed into BUY / STRONG BUY signal territory -->
-    <section class="portfolio-panel alerts-panel" id="alertsPanel" style="display:none">
-      <div class="portfolio-header">
-        <h2>Watchlist Alerts <span class="wishlist-sub">Cards now making logical &amp; financial sense</span></h2>
-        <div class="portfolio-actions">
-          <span class="portfolio-total" id="alertsTotal">0 active</span>
-          <button class="portfolio-close" id="alertsClose">✕</button>
-        </div>
-      </div>
-      <div class="alerts-tab-row">
-        <button class="alerts-tab is-active" data-tab="active" id="alertsTabActive">Active alerts</button>
-        <button class="alerts-tab" data-tab="watching" id="alertsTabWatching">All watched</button>
-        <button class="alerts-tab" data-tab="deals" id="alertsTabDeals">eBay deals<span class="alerts-tab-count" id="dealHistoryCount" style="display:none"></span></button>
-      </div>
-      <div class="portfolio-list" id="alertsList">
-        <div class="portfolio-empty">Nothing on your watchlist yet. Open a card and tap “Watch this card” to start tracking it. You’ll see a notification here the moment the model flips it to BUY or STRONG BUY.</div>
       </div>
     </section>
 
@@ -774,486 +672,91 @@
 
     <!-- Home Page -->
     <div class="page" id="pageHome" data-page="home" style="display:none">
-      <div class="home-dashboard">
-        <div class="home-main-col">
-
-
-        <!-- Market Brief banner (light mode only) -->
-        <div class="market-brief" id="marketBrief" onclick="go('know')">
-          <div class="market-brief-top">
-            <span class="market-brief-tag">TODAY'S MARKET BRIEF</span>
-            <span class="market-brief-date" id="marketBriefDate"></span>
-          </div>
-          <div class="market-brief-headline" id="marketBriefHeadline">Loading signal…</div>
-          <div class="market-brief-footer">
-            <span class="market-brief-index" id="marketBriefIndex"></span>
-            <button class="market-brief-open" type="button">Open →</button>
-          </div>
-        </div>
-
-        <!-- Personalisation bar: currency + budget -->
-        <div class="home-budget-bar">
-          <select id="currencySelector" class="currency-select">
-            <option value="GBP">£ GBP</option>
-            <option value="USD">$ USD</option>
-            <option value="EUR">€ EUR</option>
-            <option value="JPY">¥ JPY</option>
-            <option value="AUD">A$ AUD</option>
-            <option value="CAD">C$ CAD</option>
-          </select>
-          <div class="budget-divider"></div>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.6;flex-shrink:0"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
-          <span class="home-budget-label">Max per card</span>
-          <input type="range" id="homeBudgetSlider" class="home-budget-slider" min="100" max="5000" step="50" value="5000">
-          <input type="number" id="homeBudgetInput" class="home-budget-input" min="100" step="50" placeholder="No limit">
-          <button id="homeBudgetGo" class="home-budget-go">Go</button>
-          <div class="budget-divider"></div>
-          <button id="homeRefreshAll" class="home-refresh-btn" title="Refresh all lists">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-          </button>
-        </div>
-
-        <!-- GROUP: Top Picks — Buy / Avoid -->
-        <div class="home-tab-group" id="hTabTopPicks">
-          <div class="home-group-hd">
-            <div class="home-section-title">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
-              Top Picks
-            </div>
-            <button class="home-view-all" id="homeTopPicksRefresh">Refresh</button>
-          </div>
-          <div class="predict-tab-bar home-tab-bar" role="tablist" aria-label="Top Picks mode">
-            <button class="ptab ptab-active" data-htab="tp-buy" type="button" role="tab" aria-selected="true">↑ Buy</button>
-            <button class="ptab" data-htab="tp-avoid" type="button" role="tab" aria-selected="false">↓ Avoid</button>
-          </div>
-          <div class="home-htab-panel" data-htab-panel="tp-buy">
-            <div id="homeTopPicksBuy"><div class="home-empty">Scanning…</div></div>
-          </div>
-          <div class="home-htab-panel" data-htab-panel="tp-avoid" style="display:none">
-            <div id="homeTopPicksAvoid"><div class="home-empty">Scanning…</div></div>
-          </div>
-        </div>
-
-        <!-- GROUP: Pullbacks — cards marked down over 90 days -->
-        <div class="home-tab-group" id="hTabPullbacks" style="display:none">
-          <div class="home-group-hd">
-            <div class="home-section-title">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 18 13.5 8.5 8.5 13.5 1 6"/><polyline points="17 18 23 18 23 12"/></svg>
-              Pullbacks
-            </div>
-            <span class="home-pb-sub" id="homePullbacksSub"></span>
-          </div>
-          <div id="homePullbacks"></div>
-        </div>
-
-        </div><!-- /home-main-col -->
-        <div class="home-side-col">
-          <!-- Trending: moved out of the main column so the value chart leads,
-               matching where Collectr puts it. -->
-          <div id="homeDailyBrief" class="home-brief home-brief-rail" style="display:none"></div>
-
-
-        <!-- GROUP: Wishlist (merged watchlist + wishlist) & Consider Grading -->
-        <div class="home-tab-group" id="hTabWW">
-          <div class="predict-tab-bar home-tab-bar" role="tablist" aria-label="Wishlist">
-            <button class="ptab ptab-active" data-htab="wishlist" type="button" role="tab" aria-selected="true">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>
-              Wishlist
-            </button>
-            <button class="ptab" data-htab="grading" type="button" role="tab" aria-selected="false">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
-              Consider Grading
-            </button>
-          </div>
-          <!-- Combined watchlist + wishlist -->
-          <div class="home-htab-panel" data-htab-panel="wishlist">
-            <section class="home-section-wrap">
-              <div class="home-section-hd">
-                <div class="home-section-title">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>
-                  Wishlist
-                </div>
-                <span class="home-count-badge" id="homeWishlistCount">0</span>
-                <button class="home-view-all" id="homeOpenWishlist">View all</button>
-              </div>
-              <div class="home-scroll-row" id="homeWishlistMerged"><div class="home-empty">No cards added yet.<br>Tap ♥ or Watch on any card.</div></div>
-            </section>
-          </div>
-          <!-- Consider Grading: PSA vs ACE ROI for wishlist cards -->
-          <div class="home-htab-panel" data-htab-panel="grading" style="display:none">
-            <section class="home-section-wrap">
-              <div class="home-section-hd">
-                <span class="home-count-badge" id="homeGradingCount">0</span>
-              </div>
-              <div id="homeGradingListWishlist"><div class="home-empty">No wishlist cards with grading data yet.</div></div>
-            </section>
-          </div>
-        </div>
-
-        <!-- GROUP: Recommendations -->
-        <div class="home-tab-group" id="hTabReco">
-          <div class="home-group-hd">
-            <div class="home-section-title">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-              Recommendations
-            </div>
-            <button class="home-view-all" id="homeRecoRefresh">Refresh</button>
-          </div>
-          <div class="predict-tab-bar home-tab-bar" role="tablist" aria-label="Recommendation type">
-            <button class="ptab ptab-active" data-htab="cards" type="button" role="tab" aria-selected="true">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-              Recommended
-            </button>
-            <button class="ptab" data-htab="grading" type="button" role="tab" aria-selected="false">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
-              Grading
-            </button>
-            <button class="ptab" data-htab="reco-grading" type="button" role="tab" aria-selected="false">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-              Consider Grading
-            </button>
-          </div>
-          <div class="home-htab-panel" data-htab-panel="cards">
-            <section class="home-section-wrap" id="homeRecoWrap">
-              <div class="home-section-hd">
-                <span class="home-count-badge" id="homeRecoCount">0</span>
-              </div>
-              <div class="home-scroll-row home-reco-rows" id="homeRecoList"><div class="home-empty">Scanning…</div></div>
-            </section>
-          </div>
-          <div class="home-htab-panel" data-htab-panel="reco-grading" style="display:none">
-            <section class="home-section-wrap">
-              <div class="home-section-hd">
-                <span class="home-count-badge" id="homeRecoGradingCount">0</span>
-              </div>
-              <div id="homeRecoGradingList"><div class="home-empty">Scanning…</div></div>
-            </section>
-          </div>
-          <div class="home-htab-panel" data-htab-panel="grading" style="display:none">
-            <section class="home-section-wrap" id="homeAiG10Wrap" style="display:none">
-              <div class="home-section-hd">
-                <div class="home-section-title">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                  AI Graded · PSA 10
-                </div>
-                <span class="home-count-badge" id="homeAiG10Count">0</span>
-              </div>
-              <div class="home-scroll-row home-reco-rows" id="homeAiG10List"></div>
-            </section>
-            <section class="home-section-wrap" id="homeAiG9Wrap" style="display:none">
-              <div class="home-section-hd">
-                <div class="home-section-title">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
-                  AI Graded · PSA 9
-                </div>
-                <span class="home-count-badge" id="homeAiG9Count">0</span>
-              </div>
-              <div class="home-scroll-row home-reco-rows" id="homeAiG9List"></div>
-            </section>
-            <section class="home-section-wrap" id="homeGradeCandWrap" style="display:none">
-              <div class="home-section-hd">
-                <div class="home-section-title">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-                  Grade Candidates
-                </div>
-                <span class="home-count-badge" id="homeGradeCandCount">0</span>
-                <button class="home-section-refresh" id="homeGradeCandRefresh" title="Remove stale and already-graded entries">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
-                </button>
-              </div>
-              <div class="home-scroll-row home-reco-rows" id="homeGradeCandList"></div>
-            </section>
-            <!-- ACE Grading Picks — collection cards with positive ACE 10 ROI -->
-            <section class="home-section-wrap" id="homeAcePicksWrap" style="display:none">
-              <div class="home-section-hd">
-                <div class="home-section-title">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                  ACE Grading Picks
-                </div>
-                <span class="home-count-badge" id="homeAcePicksCount">0</span>
-              </div>
-              <div class="ace-picks-batch-note" id="homeAcePicksBatchNote"></div>
-              <div class="home-scroll-row home-reco-rows" id="homeAcePicksList"></div>
-            </section>
-          </div>
-        </div>
-
-        <!-- GROUP: Buy -->
-        <div class="home-tab-group" id="hTabBuy">
-          <div class="home-group-hd">
-            <div class="home-section-title">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
-              Buy
-            </div>
-          </div>
-          <div class="predict-tab-bar home-tab-bar" role="tablist" aria-label="Buy grade">
-            <button class="ptab ptab-active" data-htab="raw" type="button" role="tab" aria-selected="true">Raw</button>
-            <button class="ptab" data-htab="psa8" type="button" role="tab" aria-selected="false">PSA 8</button>
-            <button class="ptab" data-htab="psa9" type="button" role="tab" aria-selected="false">PSA 9</button>
-            <button class="ptab" data-htab="psa10" type="button" role="tab" aria-selected="false">PSA 10</button>
-          </div>
-          <div class="home-htab-panel" data-htab-panel="raw">
-            <section class="home-section-wrap">
-              <div class="home-section-hd">
-                <div class="home-section-title">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 0 20A10 10 0 0 0 12 2z"/><path d="M12 6v6l4 2"/></svg>
-                  Raw
-                </div>
-                <span class="home-count-badge" id="homeRecoBuyRawCount">0</span>
-              </div>
-              <div class="home-scroll-row home-reco-rows" id="homeRecoBuyRawList"><div class="home-empty">Scanning…</div></div>
-            </section>
-          </div>
-          <div class="home-htab-panel" data-htab-panel="psa8" style="display:none">
-            <section class="home-section-wrap">
-              <div class="home-section-hd">
-                <div class="home-section-title">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                  PSA 8
-                </div>
-                <span class="home-count-badge" id="homeRecoPsa8Count">0</span>
-              </div>
-              <div class="home-scroll-row home-reco-rows" id="homeRecoPsa8List"><div class="home-empty">Scanning…</div></div>
-            </section>
-          </div>
-          <div class="home-htab-panel" data-htab-panel="psa9" style="display:none">
-            <section class="home-section-wrap">
-              <div class="home-section-hd">
-                <div class="home-section-title">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
-                  PSA 9
-                </div>
-                <span class="home-count-badge" id="homeRecoPsa9Count">0</span>
-              </div>
-              <div class="home-scroll-row home-reco-rows" id="homeRecoPsa9List"><div class="home-empty">Scanning…</div></div>
-            </section>
-          </div>
-          <div class="home-htab-panel" data-htab-panel="psa10" style="display:none">
-            <section class="home-section-wrap">
-              <div class="home-section-hd">
-                <div class="home-section-title">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
-                  PSA 10
-                </div>
-                <span class="home-count-badge" id="homeRecoPsa10Count">0</span>
-              </div>
-              <div class="home-scroll-row home-reco-rows" id="homeRecoPsa10List"><div class="home-empty">Scanning…</div></div>
-            </section>
-          </div>
-        </div>
-
-        </div><!-- /home-side-col -->
-      </div><!-- /home-dashboard -->
-    </div><!-- /#pageHome -->
-
-    <!-- View All modal (home dashboard sections) -->
-    <div class="hva-overlay" id="hvaOverlay" style="display:none" aria-hidden="true"></div>
-    <section class="hva-modal" id="hvaModal" style="display:none" role="dialog" aria-modal="true" aria-labelledby="hvaTitle">
-      <div class="hva-header">
-        <div class="hva-header-left">
-          <h2 class="hva-title" id="hvaTitle">Collection</h2>
-          <span class="hva-count" id="hvaCount"></span>
-        </div>
-        <input type="search" id="hvaSearch" class="hva-search" placeholder="Search by name…" autocomplete="off" spellcheck="false">
-        <button class="hva-close" id="hvaClose">✕ Close</button>
-      </div>
-      <div class="hva-sort-bar" id="hvaSortBar">
-        <button class="hva-sort-btn active" data-hva-sort="signal">Signal</button>
-        <button class="hva-sort-btn" data-hva-sort="price-desc">Price ↓</button>
-        <button class="hva-sort-btn" data-hva-sort="price-asc">Price ↑</button>
-        <button class="hva-sort-btn" data-hva-sort="name">Name</button>
-      </div>
-      <div class="hva-grid" id="hvaGrid"></div>
-    </section>
+      <header class="pg-head">
+        <h1 class="pg-title">Watchlist</h1>
+        <span class="pg-note" id="wlUpdated"></span>
+        <button class="pg-btn pg-btn-icon" id="homeRefreshAll" type="button" aria-label="Refresh prices"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>
+        <button class="pg-btn" id="wlEditBtn" type="button" aria-pressed="false">Edit</button>
+      </header>
+      <div id="wlSummary" class="wl-summary"></div>
+      <div id="wlBody" class="wl-body"></div>
+      <!-- eBay listings being watched, across every card -->
+      <section class="wl-sec" id="wlListings" style="display:none"></section>
+      <!-- A few ideas while the watchlist is short -->
+      <section class="wl-sec if-open-or-empty" id="wlIdeas" style="display:none"></section>
+    </div>
 
     <!-- Search -->
     <div class="page" id="pagePredict" data-page="predict">
     <section class="search-section">
-      <div class="search-page-hd">
-        <h1 class="search-page-title">Search</h1>
-        <div class="search-seg" id="searchLangSeg">
-          <button class="search-seg-btn search-seg-active" data-lang="all">All</button>
-          <button class="search-seg-btn" data-lang="EN">English</button>
-          <button class="search-seg-btn" data-lang="JP">Japanese</button>
-          <button class="search-seg-btn" data-lang="CN">Chinese</button>
-          <button class="search-seg-btn" data-lang="KR">Korean</button>
-        </div>
-      </div>
+      <header class="pg-head"><h1 class="pg-title search-page-title">Search</h1>
+        <button class="pg-btn" id="navFilterCtx" type="button"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>Filters</button>
+      </header>
       <div class="search-container">
         <svg class="search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-        <input type="text" id="searchInput" placeholder="Search 26k+ cards (EN + JP) — name, number, set... e.g. Charizard VSTAR, 212/172, リザードン" autocomplete="off" spellcheck="false">
+        <input type="text" id="searchInput" placeholder="Card name, number or set" autocomplete="off" spellcheck="false">
         <span class="search-count" id="searchCount"></span>
         <button class="search-clear" id="searchClear" style="display:none">✕</button>
       </div>
+      <div class="seg" id="searchLangSeg">
+          <button class="seg-btn is-on search-seg-btn search-seg-active" data-lang="all">All</button>
+          <button class="seg-btn search-seg-btn" data-lang="EN">English</button>
+          <button class="seg-btn search-seg-btn" data-lang="JP">Japanese</button>
+          <button class="seg-btn search-seg-btn" data-lang="CN">Chinese</button>
+          <button class="seg-btn search-seg-btn" data-lang="KR">Korean</button>
+        </div>
       <div class="search-results" id="searchResults"></div>
+      <div class="search-home" id="searchHome"></div>
     </section>
 
     <main class="main">
       <!-- Left Column -->
       <div class="inputs-column">
         <!-- Selected Card -->
-        <section class="card selected-card" id="selectedCardSection" style="display:none">
-          <div class="card-nav-bar">
+        <section class="card selected-card cv-card" id="selectedCardSection" style="display:none">
+          <div class="cv-bar">
             <button class="card-back-btn" id="cardBackBtn" type="button" aria-label="Back">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
             </button>
-            <div class="card-nav-title">
-              <div class="card-nav-name" id="cardNavName"></div>
-              <div class="card-nav-sub" id="cardNavSub"></div>
-            </div>
-            <div class="card-nav-actions">
-              <button class="add-portfolio-btn card-nav-qbtn" id="addWishlistBtn" title="Add to wishlist">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>
-              </button>
-              <button class="add-portfolio-btn card-nav-qbtn" id="addAiAnalysisBtn" title="AI Analysis in PokeKnow">
+            <div class="card-lang-tabs" id="cardLangTabs"></div>
+            <button class="add-portfolio-btn card-nav-qbtn" id="addAiAnalysisBtn" title="AI Analysis in PokeKnow">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l1.09 3.26L16.5 6.5l-3.26 1.09L12 11l-1.09-3.26L7.5 6.5l3.26-1.09z"/><path d="M19 14l.73 2.18L22 17l-2.18.73L19 20l-.73-2.18L16 17l2.18-.73z"/><path d="M6 17l.5 1.5L8 19l-1.5.5L6 21l-.5-1.5L4 19l1.5-.5z"/></svg>
               </button>
-            </div>
-            <div class="card-lang-tabs" id="cardLangTabs"></div>
+            <button class="pg-btn cv-watch" id="addWishlistBtn" type="button" aria-pressed="false"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span id="watchBtnLabel">Watch</span></button>
           </div>
-          <!-- EN ↔ JP Counterpart Flag — moved to top for visibility -->
-          <div class="counterpart-flag counterpart-flag-top" id="counterpartFlag" style="display:none">
-            <div class="cp-head">
-              <span class="cp-badge" id="cpBadge">EN ↔ JP</span>
-              <span class="cp-headline" id="cpHeadline"></span>
-            </div>
-            <div class="cp-prices" id="cpPrices"></div>
-            <div class="cp-reason" id="cpReason"></div>
-            <div class="cp-scenarios" id="cpScenarios" style="display:none"></div>
-            <div class="cp-actions">
-              <button class="cp-btn cp-btn-primary" id="cpOpenBtn">Open counterpart</button>
-              <button class="cp-btn cp-btn-secondary" id="cpCompareBtn">Compare side-by-side</button>
-              <button class="cp-btn cp-btn-tertiary" id="cpOverrideBtn" title="Pick the correct EN/JP counterpart manually">Wrong card? Pick manually</button>
-            </div>
-          </div>
-          <!-- Collectr-style page head: breadcrumb, title block, price. Sits above
-               the art so the card identifies itself before anything is scored. -->
-          <div class="cd-pagehead" id="cdPageHead" style="display:none">
-            <div class="cd-ph-left">
-              <nav class="cd-crumbs" id="cdCrumbs"></nav>
-              <h1 class="cd-ph-name" id="cdPhName"></h1>
-              <button type="button" class="cd-ph-set" id="cdPhSet"></button>
-              <div class="cd-ph-meta" id="cdPhMeta"></div>
-              <div class="cd-ph-prints" id="cdPhPrints"></div>
-            </div>
-            <div class="cd-ph-right">
-              <div class="cd-ph-price" id="cdPhPrice">—</div>
-              <div class="cd-ph-delta" id="cdPhDelta"></div>
-            </div>
-          </div>
-          <div class="selected-card-header">
-            <div id="cardHeroBg" class="card-hero-bg" aria-hidden="true"></div>
+          <div class="cd-pagehead cv-hero" id="cdPageHead" style="display:none">
             <div class="card-images">
               <img id="cardImage" src="" alt="" class="card-thumb" title="English version" decoding="async" fetchpriority="high">
               <img id="cardImageJp" src="" alt="" class="card-thumb card-thumb-jp" title="Japanese version" style="display:none" decoding="async">
             </div>
-            <div class="selected-card-info">
-              <div class="card-name-row">
-                <h2 id="cardName"></h2>
-                <button class="add-portfolio-btn" id="addCompareBtn" title="Pin for comparison">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5"/><path d="M8 21H3v-5"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
-                </button>
-                <button class="add-portfolio-btn" id="addMappingBtn" title="Add to Card Mapping queue">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-                </button>
-              </div>
+            <div class="cv-id">
+              <h1 class="cd-ph-name" id="cdPhName"></h1>
               <div class="jp-name-subtitle" id="cardNameJp" style="display:none"></div>
-              <div class="card-meta">
-                <span class="meta-set" id="cardSet"></span>
-                <span class="meta-number" id="cardNumber"></span>
-                <span class="meta-rarity" id="cardRarity"></span>
-                <span class="meta-series-tag" id="cardSeries" style="display:none"></span>
-              </div>
-              <div class="card-star-rating" id="cardStarRating" style="display:none">
-                <span class="star-icons" id="cardStarIcons"></span>
-                <span class="star-tier" id="cardStarTier"></span>
-                <span class="star-hint" id="cardStarHint"></span>
-              </div>
-              <p class="star-rationale" id="cardStarRationale"></p>
-              <button class="card-links-toggle" id="cardLinksToggle" type="button" aria-expanded="false">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>
-                Links &amp; tools
-                <svg class="clt-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-              </button>
-              <div class="card-links">
-                <a id="linkCollectrics" href="#" target="_blank" rel="noopener" class="card-link"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M17 7H7M17 7V17"/></svg> mycollectrics</a>
-                <a id="linkTcgCollector" href="#" target="_blank" rel="noopener" class="card-link"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M17 7H7M17 7V17"/></svg> tcgcollector</a>
-                <a id="linkTcgJp" href="#" target="_blank" rel="noopener" class="card-link jp-link"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M17 7H7M17 7V17"/></svg> 🇯🇵 Japanese</a>
-                <a id="linkPriceCharting" href="#" target="_blank" rel="noopener" class="card-link pc-link"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M17 7H7M17 7V17"/></svg> 📈 PriceCharting</a>
-                <div class="card-edit-group">
-                  <button class="card-link card-edit-toggle" id="cardEditToggle" type="button">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>
-                    Edit
-                    <svg class="cet-chev" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-                  </button>
-                  <div class="card-edit-items" id="cardEditItems">
-                    <button id="linkFindCounterpart" class="card-link cp-find-link" type="button" title="Manually pick the EN/JP counterpart"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 7l10 10M7 17L17 7M3 12h18"/></svg> Pick counterpart</button>
-                    <button id="linkEditCard" class="card-link ec-edit-link" type="button" title="Override card details (name, number, set, etc.)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg> Edit details</button>
-                    <button id="linkRefreshImg" class="card-link ri-refresh-link" type="button" title="Refresh image (re-fetch artwork if it's broken)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg> Refresh image</button>
-                    <button id="linkDeleteCard" class="card-link delete-card-link" type="button" title="Delete this user-added card" style="display:none"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg> Delete card</button>
-                    <button id="linkRefreshSignals" class="card-link rs-refresh-link" type="button" title="Recompute hold strategy and AI insights for this card"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg> Refresh signals &amp; strategy</button>
-                    <button id="linkEnrichTcg" class="card-link enrich-tcg-link" type="button" title="Fetch TCGPlayer product page URL for this card"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg> Auto-enrich TCGPlayer</button>
-                    <span id="linkEnrichStatus" class="enrich-tcg-status" style="display:none"></span>
-                    <div id="linkTcgManualWrap" class="link-tcg-manual-wrap">
-                      <input id="linkTcgManualInput" class="link-tcg-manual-input" type="url" placeholder="https://www.tcgplayer.com/product/…">
-                      <button id="linkTcgManualSave" class="link-tcg-manual-save" type="button">Save</button>
-                    </div>
-                    <div class="link-tcg-price-row">
-                      <span class="link-tcg-price-label">TCGPlayer market price</span>
-                      <div class="link-tcg-manual-wrap" style="display:flex; margin-top:0">
-                        <input id="linkTcgPriceInput" class="link-tcg-manual-input" type="number" step="0.01" min="0" placeholder="USD e.g. 12.50">
-                        <button id="linkTcgPriceSave" class="link-tcg-manual-save" type="button">Save</button>
-                        <button id="linkTcgPriceClear" class="link-tcg-manual-save link-tcg-price-clear" type="button">✕</button>
-                      </div>
-                      <span id="linkTcgPriceStatus" class="enrich-tcg-status" style="display:none"></span>
-                    </div>
-                    <div class="link-tcg-price-row">
-                      <span class="link-tcg-price-label">Artwork URL</span>
-                      <div class="link-tcg-manual-wrap" style="display:flex; margin-top:0">
-                        <input id="linkArtworkInput" class="link-tcg-manual-input" type="url" placeholder="Image URL or TCG Collector card page…" autocomplete="off" spellcheck="false">
-                        <button id="linkArtworkSave" class="link-tcg-manual-save" type="button">Save</button>
-                        <button id="linkArtworkClear" class="link-tcg-manual-save link-tcg-price-clear" type="button">✕</button>
-                      </div>
-                      <span id="linkArtworkStatus" class="enrich-tcg-status"></span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <!-- HOLD / BUY / SELL Signal -->
-              <div class="signal-badge-wrap" id="signalWrap" style="display:none">
+              <div class="cv-sub"><button type="button" class="cd-ph-set" id="cdPhSet"></button><span class="cd-ph-meta" id="cdPhMeta"></span></div>
+              <div class="cv-foot"><div class="cv-price"><span class="cd-ph-price" id="cdPhPrice">—</span><span class="cd-ph-delta" id="cdPhDelta"></span></div><div class="cd-ph-prints" id="cdPhPrints"></div></div>
+            </div>
+          </div>
+          <!-- The decision: verdict, what to pay, and your target. Filled by renderCardDecision() -->
+          <div class="cv-decide" id="cvDecide"></div>
+          <!-- Values other code writes to and reads from; shown elsewhere on the page -->
+          <div class="cv-state" hidden>
+          <div class="signal-badge-wrap" id="signalWrap" style="display:none">
                 <div class="signal-badge-row">
                   <div class="signal-badge" id="signalBadge"></div>
                   <span class="vg-score card-score-badge" id="signalScore" style="display:none"></span>
                 </div>
                 <div class="signal-reason" id="signalReason"></div>
                 <div class="signal-hold-desc" id="signalHoldDesc" style="display:none"></div>
-                <button class="btn-jump-hold" id="signalJumpHold" style="display:none">Jump to Hold Strategy ↓</button>
-                <button class="btn-snapshot-trigger" id="predictSnapshotBtn" type="button" style="display:none">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-                  Snapshot
-                </button>
+                
               </div>
-            </div>
-          </div>
-          <div class="price-grid">
+            <span id="cardName"></span><span id="cardSet"></span><span id="cardNumber"></span><span id="cardRarity"></span><span id="cardSeries"></span>
+            <div class="price-grid">
             <div class="price-tile"><span class="price-tile-label">Market Raw</span><span class="price-tile-usd" id="marketRawUSD"></span><span class="price-tile-gbp" id="marketRawGBP"></span></div>
             <div class="price-tile"><span class="price-tile-label">PSA 10</span><span class="price-tile-usd" id="psa10USD"></span><span class="price-tile-gbp" id="psa10GBP"></span></div>
             <div class="price-tile"><span class="price-tile-label">PSA 10 Gem %</span><span class="price-tile-big" id="gemPct">—</span></div>
             <div class="price-tile" style="display:none"><span class="price-tile-label">Pull Cost</span><span class="price-tile-big" id="autoPullCost">—</span><span class="price-tile-sub" id="autoPullPacks"></span></div>
           </div>
-          <!-- AI Analysis section header -->
-          <div class="cd-section-hdr" id="cdAiHdr" style="display:none">
-            <span class="cd-section-icon cd-icon-ai">✦</span>
-            <span class="cd-section-title">AI Analysis</span>
-          </div>
-          <!-- Inline AI brief — auto-streams when a card is selected -->
-          <div class="cd-ai-brief" id="cdAiBrief" style="display:none">
-            <p class="cd-ai-brief-text" id="cdAiBriefText"></p>
-          </div>
-          <!-- Signal tags — populated by _renderCardInsightsGrid() and renderLivePrice() -->
-          <div class="cd-signal-tags" id="cdSignalTags" style="display:none"></div>
-          <!-- AI Insights 4-col stat bar — populated by _renderCardInsightsGrid() -->
-          <div class="card-insights-grid" id="cardInsightsGrid" style="display:none">
+            <div class="card-insights-grid" id="cardInsightsGrid" style="display:none">
             <div class="ci-cell">
               <div class="ci-label">Signal</div>
               <div class="ci-value" id="ciSignalVal">—</div>
@@ -1275,68 +778,23 @@
               <div class="ci-sub" id="ciPopSub">gem rate</div>
             </div>
           </div>
-          <!-- Price history — Collectr history, rendered as inline SVG -->
-          <div class="ph-panels" id="priceHistoryPanels" style="display:none"></div>
-          <!-- Grading Population — populated by renderLivePrice() -->
-          <div class="cd-section-hdr" id="cdPopHdr" style="display:none">
-            <svg class="cd-section-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-            <span class="cd-section-title">Grading Population</span>
+            <div class="pp-divider" id="ppDivider"></div>
+          <div class="pp-maxbuy" id="ppMaxbuy">
+            <div class="pp-maxbuy-header">
+              <div class="pp-maxbuy-label">Max buy price (eBay)</div>
+              <select id="maxBuyGrade" class="pp-grade-select">
+                <option value="raw">Raw</option>
+                <option value="7">PSA 7</option>
+                <option value="8">PSA 8</option>
+                <option value="9">PSA 9</option>
+                <option value="10">PSA 10</option>
+              </select>
+            </div>
+            <div class="max-price" id="maxPriceGBP">—</div>
+            <div class="max-price-logic" id="maxPriceLogic">Select a card to calculate</div>
           </div>
-          <div class="cd-pop-grid" id="cdPopGrid" style="display:none">
-            <div class="cd-pop-cell">
-              <span class="cd-pop-val cd-pop-editable" id="cdPopGem" title="Click to enter the gem rate by hand">—</span>
-              <span class="cd-pop-lbl">Gem Rate <button type="button" class="cd-gem-edit" id="cdGemEdit" title="Edit gem rate">edit</button></span>
-              <span class="cd-gem-editor" id="cdGemEditor" style="display:none">
-                <input type="number" id="cdGemInput" class="cd-gem-input" min="0" max="100" step="0.01" inputmode="decimal" placeholder="%">
-                <button type="button" class="cd-gem-save" id="cdGemSave">Save</button>
-                <button type="button" class="cd-gem-clear" id="cdGemClear" title="Remove override">×</button>
-              </span>
-            </div>
-            <div class="cd-pop-cell">
-              <span class="cd-pop-val" id="cdPopPsa10">—</span>
-              <span class="cd-pop-lbl">PSA 10</span>
-            </div>
-            <div class="cd-pop-cell">
-              <span class="cd-pop-val" id="cdPopRoi">—</span>
-              <span class="cd-pop-lbl">Grade ROI</span>
-            </div>
+            <button class="btn-jump-hold" id="signalJumpHold" style="display:none">Jump to Hold Strategy ↓</button>
           </div>
-          <!-- Price Movement — populated by renderLivePrice() -->
-          <div class="cd-section-hdr" id="cdPriceMovHdr" style="display:none">
-            <svg class="cd-section-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
-            <span class="cd-section-title">Price Movement</span>
-          </div>
-          <div class="cd-price-mov-grid" id="cdPriceMov" style="display:none">
-            <div class="cd-pm-cell">
-              <span class="cd-pm-val" id="cdPm7d">—</span>
-              <span class="cd-pm-lbl">7 Day</span>
-            </div>
-            <div class="cd-pm-cell">
-              <span class="cd-pm-val" id="cdPm30d">—</span>
-              <span class="cd-pm-lbl">30 Day</span>
-            </div>
-            <div class="cd-pm-cell">
-              <span class="cd-pm-val" id="cdPmConv">—</span>
-              <span class="cd-pm-lbl">Conviction</span>
-            </div>
-          </div>
-          <!-- Card Details accordion -->
-          <details class="cd-details" id="cdDetailsAccordion" style="display:none">
-            <summary class="cd-details-summary">
-              <svg class="cd-section-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-              <span>Card Details</span>
-              <svg class="cd-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-            </summary>
-            <div class="cd-details-body">
-              <div class="cd-detail-row"><span class="cd-detail-key">Name</span><span class="cd-detail-val" id="cdDetailName">—</span></div>
-              <div class="cd-detail-row"><span class="cd-detail-key">Number</span><span class="cd-detail-val" id="cdDetailNum">—</span></div>
-              <div class="cd-detail-row"><span class="cd-detail-key">Rarity</span><span class="cd-detail-val" id="cdDetailRarity">—</span></div>
-              <div class="cd-detail-row"><span class="cd-detail-key">Language</span><span class="cd-detail-val" id="cdDetailLang">—</span></div>
-              <div class="cd-detail-row"><span class="cd-detail-key">Set</span><span class="cd-detail-val" id="cdDetailSet">—</span></div>
-              <div class="cd-detail-row"><span class="cd-detail-key">Year</span><span class="cd-detail-val" id="cdDetailYear">—</span></div>
-              <div class="cd-detail-row"><span class="cd-detail-key">Era</span><span class="cd-detail-val" id="cdDetailEra">—</span></div>
-            </div>
-          </details>
         </section>
 
         <!-- Pull Cost — hidden from UI, algorithm still runs -->
@@ -1381,63 +839,47 @@
         </section>
       </div>
 
-      <!-- Column resize handle — drag to adjust left/right split, double-click to reset -->
-      <div class="col-resizer" id="colResizer" title="Drag to resize · Double-click to reset 50/50"></div>
-
       <!-- Right Column -->
       <div class="output-column">
-        <!-- Pack Cost & Max Buy -->
-        <section class="card prediction-card pp-card">
-          <button class="model-refresh-btn" id="modelRefreshBtn" type="button" title="Refresh live prices and rerun the model for this card">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
-
-          </button>
-          <h2>Pack Cost &amp; Max Buy</h2>
-          <div class="pp-model">
-            <div class="predicted-price" id="predictedPriceGBP">—</div>
-            <div class="pp-model-rationale" id="ppModelRationale"></div>
-            <div class="price-breakdown" style="display:none">
-              <div class="breakdown-item"><span class="breakdown-label">Supply factor</span><span class="breakdown-value" id="supplyFactor">×3.79</span></div>
-              <div class="breakdown-item"><span class="breakdown-label">Demand factor</span><span class="breakdown-value" id="demandFactor">×10.71</span></div>
-            </div>
-          </div>
-          <div class="pp-divider" id="ppDivider"></div>
-          <div class="pp-maxbuy" id="ppMaxbuy">
-            <div class="pp-maxbuy-header">
-              <div class="pp-maxbuy-label">Max buy price (eBay)</div>
-              <select id="maxBuyGrade" class="pp-grade-select">
-                <option value="raw">Raw</option>
-                <option value="7">PSA 7</option>
-                <option value="8">PSA 8</option>
-                <option value="9">PSA 9</option>
-                <option value="10">PSA 10</option>
-              </select>
-            </div>
-            <div class="max-price" id="maxPriceGBP">—</div>
-            <div class="max-price-logic" id="maxPriceLogic">Select a card to calculate</div>
-          </div>
-        </section>
 
         <!-- Predict section tabs — shown when a card is selected -->
-        <div class="predict-tab-bar" id="predictTabBar" style="display:none" role="tablist" aria-label="Card analysis sections">
-          <button class="ptab ptab-active" data-ptab="market" type="button" role="tab" aria-selected="true">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></svg>
-            Market
-          </button>
-          <button class="ptab" data-ptab="strategy" type="button" role="tab" aria-selected="false">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
-            Strategy
-          </button>
-          <button class="ptab" data-ptab="grade" type="button" role="tab" aria-selected="false">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89L17 22l-5-3-5 3 1.523-9.11"/></svg>
-            Grade
-          </button>
+        <div class="seg cv-tabs" id="predictTabBar" style="display:none" role="tablist" aria-label="Card sections">
+          <button class="seg-btn ptab is-on ptab-active" data-ptab="overview" type="button" role="tab" aria-selected="true">Overview</button>
+          <button class="seg-btn ptab" data-ptab="market" type="button" role="tab" aria-selected="false">Listings</button>
+          <button class="seg-btn ptab" data-ptab="strategy" type="button" role="tab" aria-selected="false">Strategy</button>
+          <button class="seg-btn ptab" data-ptab="details" type="button" role="tab" aria-selected="false">Details</button>
         </div>
 
-        <!-- LIVE Pricing Panel (v8) -->
-        <section class="card live-price-card" id="livePricePanel" data-tab-group="market" style="display:none">
+        <!-- Overview: everything needed to decide, sized to fit one screen -->
+        <section class="card cv-ov" id="cvOverview" data-tab-group="overview">
+          <div class="cv-ladder" id="cvLadder"></div>
+          <div class="ph-panels" id="priceHistoryPanels" style="display:none"></div>
+        </section>
+        <section class="card deal-card cv-listing" id="dealCardSection" data-tab-group="market">
+          <div class="cv-hd"><h2>Check a listing</h2><span class="ebw-sub" id="ebwSub"></span><button type="button" class="ebw-refresh wl-link" id="ebwRefresh" style="display:none">Re-check</button></div>
+          <div class="ebw" id="ebayWatchPanel">
+            <div class="ebw-add">
+              <input id="ebwInput" type="url" inputmode="url" autocomplete="off" spellcheck="false"
+                     placeholder="Paste an eBay link">
+              <button type="button" class="ebw-btn ebw-btn-go" id="ebwCheck">Check</button>
+            </div>
+            <div class="ebw-log" id="ebwLog"></div>
+            <div class="ebw-result" id="ebwResult" style="display:none"></div>
+            <div class="ebw-list" id="ebwList"></div>
+          </div>
+          <div class="deal-check-inputs">
+            <div class="input-group"><label for="ebayPrice">Or type a price</label><input type="number" id="ebayPrice" min="0" step="0.01" value="" placeholder="£" class="number-input ebay-input"></div>
+            <div class="input-group deal-grade-group"><label for="dealGrade">Grade</label><select id="dealGrade" class="deal-grade-select"><option value="raw">Raw</option><option value="psa7">PSA 7</option><option value="psa8">PSA 8</option><option value="psa9">PSA 9</option><option value="psa10">PSA 10</option></select></div>
+            <div class="input-group deal-ship-group"><label for="dealShipping">Postage</label><input type="number" id="dealShipping" min="0" step="0.01" value="" placeholder="£" class="number-input"></div>
+          </div>
+          <div class="deal-result" id="dealResult"></div>
+          <button type="button" id="dealSaveHold" class="deal-save-btn" style="display:none">Use as this grade's price</button>
+        </section>
+
+        <!-- Details: the reference material behind the decision -->
+        <section class="card live-price-card" id="livePricePanel" data-tab-group="details" style="display:none">
           <div class="live-price-header">
-            <h2>Live Market Price</h2>
+            <h2>Prices by source</h2>
             <div class="live-price-badge">
               <span class="live-pulse"></span>LIVE
             </div>
@@ -1493,7 +935,7 @@
             <!-- PriceCharting -->
             <div class="live-source-row pc-source-row" id="priceChartingRow" style="display:none">
               <div class="live-source-label">
-                <span class="pc-label-icon">📈</span> PriceCharting
+                PriceCharting
                 <a id="priceChartingLink" href="#" target="_blank" rel="noopener" class="live-source-link" style="display:none">
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M17 7H7M17 7V17"/></svg>
                 </a>
@@ -1515,7 +957,7 @@
 <!-- Collectr: a second opinion per print, and the only source of
                    dated price history the app has. -->
               <div class="collectr-row" id="collectrRow">
-                <span class="collectr-icon">📉</span>
+                
                 <span class="collectr-label">Collectr</span>
                 <a id="collectrOpen" class="collectr-open" href="#" target="_blank" rel="noopener noreferrer" style="display:none">Open ↗</a>
                 <span class="collectr-status" id="collectrStatus">not linked</span>
@@ -1536,7 +978,7 @@
               <div class="collectr-data" id="collectrData" style="display:none"></div>
               <!-- PSA reference link: pin the authoritative PSA page for this card -->
               <div class="psa-link-row" id="psaLinkRow">
-                <span class="psa-link-icon">🏆</span>
+                
                 <span class="psa-link-label">PSA</span>
                 <a id="psaLinkOpen" class="psa-link-open" href="#" target="_blank" rel="noopener noreferrer">Open ↗</a>
                 <span class="psa-link-kind" id="psaLinkKind"></span>
@@ -1602,15 +1044,167 @@
             </div>
           </div>
         </section>
+        <section class="card cv-details" id="cvDetails" data-tab-group="details">
+          <h2>Why the model says so</h2>
+          <div class="card-star-rating" id="cardStarRating" style="display:none">
+                <span class="star-icons" id="cardStarIcons"></span>
+                <span class="star-tier" id="cardStarTier"></span>
+                <span class="star-hint" id="cardStarHint"></span>
+              </div>
+          <p class="star-rationale" id="cardStarRationale"></p>
+          <div class="cd-section-hdr" id="cdAiHdr" style="display:none">
+            <span class="cd-section-icon cd-icon-ai">✦</span>
+            <span class="cd-section-title">AI Analysis</span>
+          </div>
+          <div class="cd-ai-brief" id="cdAiBrief" style="display:none">
+            <p class="cd-ai-brief-text" id="cdAiBriefText"></p>
+          </div>
+          <div class="cd-signal-tags" id="cdSignalTags" style="display:none"></div>
+          <div class="cd-section-hdr" id="cdPopHdr" style="display:none">
+            <svg class="cd-section-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            <span class="cd-section-title">Graded copies</span>
+          </div>
+          <div class="cd-pop-grid" id="cdPopGrid" style="display:none">
+            <div class="cd-pop-cell">
+              <span class="cd-pop-val cd-pop-editable" id="cdPopGem" title="Click to enter the gem rate by hand">—</span>
+              <span class="cd-pop-lbl">Gem rate <button type="button" class="cd-gem-edit" id="cdGemEdit" title="Edit gem rate">edit</button></span>
+              <span class="cd-gem-editor" id="cdGemEditor" style="display:none">
+                <input type="number" id="cdGemInput" class="cd-gem-input" min="0" max="100" step="0.01" inputmode="decimal" placeholder="%">
+                <button type="button" class="cd-gem-save" id="cdGemSave">Save</button>
+                <button type="button" class="cd-gem-clear" id="cdGemClear" title="Remove override">×</button>
+              </span>
+            </div>
+            <div class="cd-pop-cell">
+              <span class="cd-pop-val" id="cdPopPsa10">—</span>
+              <span class="cd-pop-lbl">PSA 10</span>
+            </div>
+            <div class="cd-pop-cell">
+              <span class="cd-pop-val" id="cdPopRoi">—</span>
+              <span class="cd-pop-lbl">Return from grading</span>
+            </div>
+          </div>
+          <div class="cd-section-hdr" id="cdPriceMovHdr" style="display:none">
+            <svg class="cd-section-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+            <span class="cd-section-title">Price movement</span>
+          </div>
+          <div class="cd-price-mov-grid" id="cdPriceMov" style="display:none">
+            <div class="cd-pm-cell">
+              <span class="cd-pm-val" id="cdPm7d">—</span>
+              <span class="cd-pm-lbl">7 Day</span>
+            </div>
+            <div class="cd-pm-cell">
+              <span class="cd-pm-val" id="cdPm30d">—</span>
+              <span class="cd-pm-lbl">30 Day</span>
+            </div>
+            <div class="cd-pm-cell">
+              <span class="cd-pm-val" id="cdPmConv">—</span>
+              <span class="cd-pm-lbl">Conviction</span>
+            </div>
+          </div>
+        </section>
+        <section class="card cv-details" data-tab-group="details">
+          <div class="counterpart-flag counterpart-flag-top" id="counterpartFlag" style="display:none">
+            <div class="cp-head">
+              <span class="cp-badge" id="cpBadge">EN ↔ JP</span>
+              <span class="cp-headline" id="cpHeadline"></span>
+            </div>
+            <div class="cp-prices" id="cpPrices"></div>
+            <div class="cp-reason" id="cpReason"></div>
+            <div class="cp-scenarios" id="cpScenarios" style="display:none"></div>
+            <div class="cp-actions">
+              <button class="cp-btn cp-btn-primary" id="cpOpenBtn">Open counterpart</button>
+              <button class="cp-btn cp-btn-secondary" id="cpCompareBtn">Compare side-by-side</button>
+              <button class="cp-btn cp-btn-tertiary" id="cpOverrideBtn" title="Pick the correct EN/JP counterpart manually">Wrong card? Pick manually</button>
+            </div>
+          </div>
+          <details class="cd-details" open id="cdDetailsAccordion" style="display:none">
+            <summary class="cd-details-summary">
+              <svg class="cd-section-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+              <span>Card details</span>
+              <svg class="cd-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </summary>
+            <div class="cd-details-body">
+              <div class="cd-detail-row if-open"><span class="cd-detail-key">Name</span><span class="cd-detail-val" id="cdDetailName">—</span></div>
+              <div class="cd-detail-row if-open"><span class="cd-detail-key">Number</span><span class="cd-detail-val" id="cdDetailNum">—</span></div>
+              <div class="cd-detail-row if-open"><span class="cd-detail-key">Rarity</span><span class="cd-detail-val" id="cdDetailRarity">—</span></div>
+              <div class="cd-detail-row"><span class="cd-detail-key">Language</span><span class="cd-detail-val" id="cdDetailLang">—</span></div>
+              <div class="cd-detail-row if-open"><span class="cd-detail-key">Set</span><span class="cd-detail-val" id="cdDetailSet">—</span></div>
+              <div class="cd-detail-row"><span class="cd-detail-key">Year</span><span class="cd-detail-val" id="cdDetailYear">—</span></div>
+              <div class="cd-detail-row"><span class="cd-detail-key">Era</span><span class="cd-detail-val" id="cdDetailEra">—</span></div>
+            </div>
+          </details>
+          <h2 class="cv-h2">Links and tools</h2>
+          <div class="cv-tools"><button class="btn-snapshot-trigger" id="predictSnapshotBtn" type="button" style="display:none">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                  Snapshot
+                </button><button class="add-portfolio-btn" id="addCompareBtn" title="Pin for comparison">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5"/><path d="M8 21H3v-5"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg><span class="cv-tl">Compare</span></button><button class="add-portfolio-btn" id="addMappingBtn" title="Add to Card Mapping queue">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg><span class="cv-tl">Match EN/JP</span></button><button class="model-refresh-btn" id="modelRefreshBtn" type="button" title="Refresh live prices and rerun the model for this card">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg><span class="cv-tl">Rerun model</span></button></div>
+          <div class="card-links">
+                <a id="linkCollectrics" href="#" target="_blank" rel="noopener" class="card-link"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M17 7H7M17 7V17"/></svg> mycollectrics</a>
+                <a id="linkTcgCollector" href="#" target="_blank" rel="noopener" class="card-link"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M17 7H7M17 7V17"/></svg> tcgcollector</a>
+                <a id="linkTcgJp" href="#" target="_blank" rel="noopener" class="card-link jp-link"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M17 7H7M17 7V17"/></svg> Japanese</a>
+                <a id="linkPriceCharting" href="#" target="_blank" rel="noopener" class="card-link pc-link"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M17 7H7M17 7V17"/></svg> PriceCharting</a>
+                <div class="card-edit-group">
+                  <button class="card-link card-edit-toggle" id="cardEditToggle" type="button">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>
+                    Edit
+                    <svg class="cet-chev" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+                  <div class="card-edit-items" id="cardEditItems">
+                    <button id="linkFindCounterpart" class="card-link cp-find-link" type="button" title="Manually pick the EN/JP counterpart"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 7l10 10M7 17L17 7M3 12h18"/></svg> Pick counterpart</button>
+                    <button id="linkEditCard" class="card-link ec-edit-link" type="button" title="Override card details (name, number, set, etc.)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg> Edit details</button>
+                    <button id="linkRefreshImg" class="card-link ri-refresh-link" type="button" title="Refresh image (re-fetch artwork if it's broken)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg> Refresh image</button>
+                    <button id="linkDeleteCard" class="card-link delete-card-link" type="button" title="Delete this user-added card" style="display:none"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg> Delete card</button>
+                    <button id="linkRefreshSignals" class="card-link rs-refresh-link" type="button" title="Recompute hold strategy and AI insights for this card"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg> Refresh signals &amp; strategy</button>
+                    <button id="linkEnrichTcg" class="card-link enrich-tcg-link" type="button" title="Fetch TCGPlayer product page URL for this card"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg> Auto-enrich TCGPlayer</button>
+                    <span id="linkEnrichStatus" class="enrich-tcg-status" style="display:none"></span>
+                    <div id="linkTcgManualWrap" class="link-tcg-manual-wrap">
+                      <input id="linkTcgManualInput" class="link-tcg-manual-input" type="url" placeholder="https://www.tcgplayer.com/product/…">
+                      <button id="linkTcgManualSave" class="link-tcg-manual-save" type="button">Save</button>
+                    </div>
+                    <div class="link-tcg-price-row">
+                      <span class="link-tcg-price-label">TCGPlayer market price</span>
+                      <div class="link-tcg-manual-wrap" style="display:flex; margin-top:0">
+                        <input id="linkTcgPriceInput" class="link-tcg-manual-input" type="number" step="0.01" min="0" placeholder="USD e.g. 12.50">
+                        <button id="linkTcgPriceSave" class="link-tcg-manual-save" type="button">Save</button>
+                        <button id="linkTcgPriceClear" class="link-tcg-manual-save link-tcg-price-clear" type="button">✕</button>
+                      </div>
+                      <span id="linkTcgPriceStatus" class="enrich-tcg-status" style="display:none"></span>
+                    </div>
+                    <div class="link-tcg-price-row">
+                      <span class="link-tcg-price-label">Artwork URL</span>
+                      <div class="link-tcg-manual-wrap" style="display:flex; margin-top:0">
+                        <input id="linkArtworkInput" class="link-tcg-manual-input" type="url" placeholder="Image URL or TCG Collector card page…" autocomplete="off" spellcheck="false">
+                        <button id="linkArtworkSave" class="link-tcg-manual-save" type="button">Save</button>
+                        <button id="linkArtworkClear" class="link-tcg-manual-save link-tcg-price-clear" type="button">✕</button>
+                      </div>
+                      <span id="linkArtworkStatus" class="enrich-tcg-status"></span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+        </section>
+        <section class="card cv-details pp-card" data-tab-group="details">
+          <h2>Cost to pull it from packs</h2>
+          <div class="pp-model">
+            <div class="predicted-price" id="predictedPriceGBP">—</div>
+            <div class="pp-model-rationale" id="ppModelRationale"></div>
+            <div class="price-breakdown" style="display:none">
+              <div class="breakdown-item"><span class="breakdown-label">Supply factor</span><span class="breakdown-value" id="supplyFactor">×3.79</span></div>
+              <div class="breakdown-item"><span class="breakdown-label">Demand factor</span><span class="breakdown-value" id="demandFactor">×10.71</span></div>
+            </div>
+          </div>
+          
+        </section>
+
 
         <!-- Hold Strategy · Raw vs Graded -->
         <section class="card hold-card" id="holdStrategySection" data-tab-group="strategy" style="display:none">
-          <div class="hold-header">
-            <div>
-              <h2 id="holdHeadingTitle">Hold Strategy · All Options <span class="anchor-badge" id="holdAnchorBadge" style="display:none" title="PSA 10 anchor estimated from raw market">EST. PSA 10</span></h2>
-              <p class="card-desc" id="holdHeadingDesc">Which version of this card is the best 5-year hold? Compares raw hold, PSA grading, ACE slabbing, and buying already-graded PSA 7–10 — one recommendation across all options.</p>
-            </div>
-          </div>
+          <h2 id="holdHeadingTitle">Ways to buy it <span class="anchor-badge" id="holdAnchorBadge" style="display:none" title="No PSA 10 sale to work from, so it is estimated from the raw price">PSA 10 estimated</span></h2>
+          <div class="hold-grid" id="holdGrid"></div>
+          <div class="hold-outcomes" id="holdOutcomes"></div>
           <!-- ACE tier picker: always visible — both PSA and ACE strategies are always shown -->
           <button type="button" class="hold-ai-toggle" id="holdAiToggle" aria-expanded="false">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l1.09 3.26L16.5 6.5l-3.26 1.09L12 11l-1.09-3.26L7.5 6.5l3.26-1.09z"/><path d="M19 14l.73 2.18L22 17l-2.18.73L19 20l-.73-2.18L16 17l2.18-.73z"/></svg>
@@ -1629,22 +1223,6 @@
           <div class="hold-recommendation" id="holdRecommendation"></div>
           <div class="hold-market-context" id="holdMarketContext" style="display:none"></div>
           </div><!-- /hold-ai-group -->
-          <!-- eBay listings being watched for this card -->
-          <div class="ebw" id="ebayWatchPanel">
-            <div class="ebw-hd">
-              <span class="ebw-title">eBay listings</span>
-              <span class="ebw-sub" id="ebwSub">paste a link to price it against the ladder</span>
-              <button type="button" class="ebw-refresh" id="ebwRefresh" title="Re-check every saved listing now">↻</button>
-            </div>
-            <div class="ebw-add">
-              <input id="ebwInput" type="url" inputmode="url" autocomplete="off" spellcheck="false"
-                     placeholder="Paste an eBay listing link">
-              <button type="button" class="ebw-btn ebw-btn-go" id="ebwCheck">Check</button>
-            </div>
-            <div class="ebw-log" id="ebwLog"></div>
-            <div class="ebw-result" id="ebwResult" style="display:none"></div>
-            <div class="ebw-list" id="ebwList"></div>
-          </div>
           <div class="hold-override" id="holdOverride"></div>
           <div class="hold-cp-compare" id="holdCounterpartCompare" style="display:none"></div>
           <!-- AI Strategy Facts — Card-Facts style narrative -->
@@ -1656,9 +1234,6 @@
             </div>
             <div class="haf-body" id="hafBody"></div>
           </div>
-          <div class="hold-grid" id="holdGrid"></div>
-          <div class="hold-grade-donut" id="holdGradeDonut" style="display:none"></div>
-          <div class="hold-outcomes" id="holdOutcomes"></div>
           <div class="hold-footnote-wrap">
             <button class="hold-footnote-toggle" id="holdFootnoteToggle" type="button">
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
@@ -1671,9 +1246,9 @@
 
 
         <!-- Card Condition Scanner -->
-        <section class="card cg-card" id="cardGraderSection" data-tab-group="grade" data-collapse-mobile="1" style="display:none">
-          <h2>Card Condition Scanner</h2>
-          <p class="card-desc">Rate each PSA criterion. Upload photos or paste an eBay listing URL to fetch images. Expected grade feeds into the Hold Strategy.</p>
+        <section class="card cg-card" id="cardGraderSection" data-tab-group="strategy" data-collapse-mobile="1" style="display:none">
+          <h2>Check a card's condition</h2>
+          <p class="card-desc">Photos or an eBay link give an expected grade, which the table above then uses.</p>
 
           <!-- Image slots -->
           <div class="cg-slots">
@@ -1801,7 +1376,7 @@
               </div>
             </div>
             <p class="cg-verdict" id="cgVerdict"></p>
-            <button class="cg-save-btn" id="cgSaveGrade" type="button">Save expected grade · update Hold Strategy</button>
+            <button class="cg-save-btn" id="cgSaveGrade" type="button">Use this grade</button>
           </div>
           </div><!-- /cgCriteriaWrap -->
         </section>
@@ -1841,9 +1416,9 @@
         </section>
 
         <!-- Market Dynamics -->
-        <section class="card market-card" id="marketSection" data-tab-group="grade" data-collapse-mobile="1" style="display:none">
+        <section class="card market-card" id="marketSection" data-tab-group="market" data-collapse-mobile="1" style="display:none">
           <div class="market-header">
-            <h2>Market Dynamics</h2>
+            <h2>Supply and demand</h2>
             <div class="market-trend-badge" id="marketTrend"></div>
           </div>
           <p class="card-desc">Live eBay supply/demand signals from <a href="https://mycollectrics.com" target="_blank" style="color:var(--accent)">collectrics</a></p>
@@ -1872,18 +1447,18 @@
         </section>
 
         <!-- Grading ROI -->
-        <section class="card grade-card" id="gradeSection" data-tab-group="grade" data-collapse-mobile="1" style="display:none">
+        <section class="card grade-card" id="gradeSection" data-tab-group="strategy" data-collapse-mobile="1" style="display:none">
           <h2>Grading ROI</h2>
           <p class="card-desc">Is it worth grading this card? PSA 10 vs raw value gain</p>
           <div class="grade-content" id="gradeContent"></div>
         </section>
 
         <!-- ACE Grading — UK alternative with lower fees. User enters market prices; app calculates ROI -->
-        <section class="card ace-grade-card" id="aceGradeSection" data-tab-group="grade" data-collapse-mobile="1" style="display:none">
+        <section class="card ace-grade-card" id="aceGradeSection" data-tab-group="strategy" data-collapse-mobile="1" style="display:none">
           <div class="ace-header-row">
             <div>
-              <h2>ACE Grading</h2>
-              <p class="card-desc">UK-based grader — lower fees, no transatlantic shipping. Enter sold prices from eBay to see your grading ROI.</p>
+              <h2>ACE grading</h2>
+              <p class="card-desc">Lower fees and no shipping to the US. Enter sold prices to see what it would return.</p>
             </div>
             <a class="ace-tier-link" href="https://acegrading.com/pages/submission-service" target="_blank" rel="noopener noreferrer">ACE fees ↗</a>
           </div>
@@ -1896,11 +1471,11 @@
         </section>
 
         <!-- PSA 1-10 Grade Range — estimated values + 5yr projections per grade -->
-        <section class="card psa-range-card" id="psaRangeSection" data-tab-group="grade" data-collapse-mobile="1" style="display:none">
+        <section class="card psa-range-card" id="psaRangeSection" data-tab-group="strategy" data-collapse-mobile="1" style="display:none">
           <div class="psa-range-header">
             <div>
-              <h2>PSA Grade Range · 5yr Forecast <span class="anchor-badge" id="psaAnchorBadge" style="display:none" title="PSA 10 anchor estimated from raw market">EST. PSA 10</span></h2>
-              <p class="card-desc">What each PSA grade is worth today, and where the model says it goes over 5 years. Use this to decide if a lower grade is worth picking up.</p>
+              <h2>Five-year chart by grade <span class="anchor-badge" id="psaAnchorBadge" style="display:none" title="PSA 10 anchor estimated from raw market">EST. PSA 10</span></h2>
+              <p class="card-desc">Where the model puts each grade over five years.</p>
             </div>
           </div>
           <div class="psa-jp-manual-row" id="psaJpManualRow" style="display:none">
@@ -1921,8 +1496,7 @@
         <section class="card mkt-card" id="marketplaceSection" data-tab-group="market" style="display:none">
           <div class="mkt-header">
             <div>
-              <h2>Marketplace Scan · eBay + Cardmarket</h2>
-              <p class="card-desc">Per-grade fair value plus pre-filtered searches across eBay UK, eBay US, and Cardmarket. Listings below the green line are below the model’s fair value — i.e. value buys.</p>
+              <h2>For sale now</h2>
             </div>
             <div class="mkt-actions">
               <button class="mkt-settings-btn" id="mktSettingsBtn" type="button" title="Connect a live-scan worker">
@@ -1942,9 +1516,9 @@
                card-number matching. -->
           <div class="mkt-live-wrap" id="mktLiveWrap" style="display:none">
             <div class="mkt-live-header">
-              <h3>Live deals — ranked by spread vs fair value</h3>
+              
               <span class="mkt-live-status" id="mktLiveStatus"></span>
-              <button type="button" class="mkt-uk-toggle" id="mktUkToggle" title="Show eBay UK listings only" aria-pressed="false">🇬🇧 UK only</button>
+              <button type="button" class="mkt-uk-toggle" id="mktUkToggle" title="Show eBay UK listings only" aria-pressed="false">UK only</button>
               <button type="button" class="mkt-refresh-btn" id="mktRefreshBtn" title="Re-run the marketplace scan for the selected card" aria-label="Refresh marketplace scan"><span class="mkt-refresh-ico" aria-hidden="true">↻</span><span class="mkt-refresh-label">Refresh</span></button>
             </div>
             <div class="mkt-alert-banner" id="mktAlertBanner" style="display:none"></div>
@@ -2035,18 +1609,6 @@
           </div>
         </section>
 
-        <!-- eBay Deal Check -->
-        <section class="card deal-card" id="dealCardSection" data-tab-group="market">
-          <h2>eBay Deal Check</h2>
-          <p class="card-desc">Enter a listing price to see if it's worth it</p>
-          <div class="deal-check-inputs">
-            <div class="input-group"><label for="ebayPrice">eBay listing price (£)</label><input type="number" id="ebayPrice" min="0" step="0.01" value="" placeholder="e.g. 45.00" class="number-input ebay-input"></div>
-            <div class="input-group deal-grade-group"><label for="dealGrade">Grade</label><select id="dealGrade" class="deal-grade-select"><option value="raw">Raw</option><option value="psa7">PSA 7</option><option value="psa8">PSA 8</option><option value="psa9">PSA 9</option><option value="psa10">PSA 10</option></select></div>
-            <div class="input-group deal-ship-group"><label for="dealShipping">+ Shipping (£)</label><input type="number" id="dealShipping" min="0" step="0.01" value="" placeholder="e.g. 18" class="number-input"></div>
-          </div>
-          <div class="deal-result" id="dealResult"><div class="deal-placeholder">Enter an eBay price to check</div></div>
-          <button type="button" id="dealSaveHold" class="deal-save-btn" style="display:none">Save to Hold Strategy</button>
-        </section>
 
         <!-- 5-Year Forecast — hidden from Strategy tab; data still computed for AI analysis -->
         <section class="card forecast-card" id="forecastSection" data-tab-group="strategy-hidden" data-collapse-mobile="1" style="display:none">
@@ -2069,7 +1631,7 @@
         <section class="card price-sync-card" id="priceSyncSection">
           <div class="section-header">
             <div class="ps-header-row">
-              <h2><span class="ps-icon">⚡</span> Instant Price Database</h2>
+              <h2>Stored prices</h2>
               <button id="psStatsRefreshBtn" class="ps-stats-refresh-btn" title="Refresh stats" style="display:none">↻</button>
             </div>
           </div>
@@ -2094,7 +1656,7 @@
             <button class="ps-btn" id="psRefreshTracked" type="button">
               <span class="ps-btn-ico">★</span>
               <span class="ps-btn-text">Refresh tracked cards</span>
-              <span class="ps-btn-hint" id="psTrackedHint">Portfolio · Wishlist · Watchlist</span>
+              <span class="ps-btn-hint" id="psTrackedHint">Your watchlist</span>
             </button>
             <button class="ps-btn" id="psRefreshStale" type="button">
               <span class="ps-btn-ico">⌛</span>
@@ -2156,19 +1718,19 @@
           </div>
           <div class="ps-d1-seed" id="psD1SeedSection">
             <div class="ps-d1-seed-hd">
-              <div class="ps-d1-seed-title">⚡ Instant Price Database</div>
+              <div class="ps-d1-seed-title">All cards</div>
               <span class="ps-d1-badge" id="psD1Badge">Not started</span>
             </div>
-            <div class="ps-d1-seed-sub">Pre-load prices for all 25,000+ cards into D1 so any search or recommendation returns an instant price — no waiting. One-time setup, resumes if interrupted.</div>
+            <div class="ps-d1-seed-sub">Loads a price for every card once, so search and ideas never wait. About 15 minutes, and it picks up where it stopped.</div>
             <div class="ps-d1-seed-btns">
               <button class="ps-btn ps-btn-primary" id="psSeedD1Btn" type="button">
                 <span class="ps-btn-ico">⚡</span>
-                <span class="ps-btn-text">Seed All Cards to D1</span>
+                <span class="ps-btn-text">Load all prices</span>
                 <span class="ps-btn-hint">~15 min · runs in background · safe to cancel and resume</span>
               </button>
               <button class="ps-btn" id="psSeedD1StopBtn" type="button" style="display:none">
                 <span class="ps-btn-ico">✕</span>
-                <span class="ps-btn-text">Pause seeding</span>
+                <span class="ps-btn-text">Pause</span>
                 <span class="ps-btn-hint">Progress is saved — resume any time</span>
               </button>
             </div>
@@ -2184,19 +1746,19 @@
           </div>
           <div class="ps-d1-seed" id="ps1edSeedSection">
             <div class="ps-d1-seed-hd">
-              <div class="ps-d1-seed-title">Vintage Variant Prices</div>
+              <div class="ps-d1-seed-title">1st Edition and Shadowless</div>
               <span class="ps-d1-badge" id="ps1edBadge">Not started</span>
             </div>
-            <div class="ps-d1-seed-sub">Pre-load 1st Edition PSA prices for all WOTC-era EN cards (Base, Jungle, Fossil, Gym, Neo series) and Shadowless prices for Base Set. Stored locally — makes variant pricing on the Vintage page instant without waiting for live fetches.</div>
+            <div class="ps-d1-seed-sub">Loads PSA prices for the early prints, so Vintage opens straight away.</div>
             <div class="ps-d1-seed-btns">
               <button class="ps-btn ps-btn-primary" id="psSeed1edBtn" type="button">
                 <span class="ps-btn-ico">★</span>
-                <span class="ps-btn-text">Seed Variant Prices</span>
+                <span class="ps-btn-text">Load print prices</span>
                 <span class="ps-btn-hint">1st Edition + Shadowless · instant if cached · safe to pause and resume</span>
               </button>
               <button class="ps-btn" id="psSeed1edStopBtn" type="button" style="display:none">
                 <span class="ps-btn-ico">✕</span>
-                <span class="ps-btn-text">Pause seeding</span>
+                <span class="ps-btn-text">Pause</span>
                 <span class="ps-btn-hint">Progress is saved — resume any time</span>
               </button>
             </div>
@@ -2212,14 +1774,14 @@
           </div>
           <div class="ps-ai-update" id="psAiUpdateSection">
             <div class="ps-d1-seed-hd">
-              <div class="ps-d1-seed-title">🤖 Update AI</div>
+              <div class="ps-d1-seed-title">Market news for Ask</div>
               <span class="ps-d1-badge" id="psAiBadge">Checking…</span>
             </div>
-            <div class="ps-d1-seed-sub">Pulls the latest channel insights and refreshes market intelligence so the AI Analyst reflects today's pricing and signals. Runs automatically at 8AM daily.</div>
+            <div class="ps-d1-seed-sub">Refreshes what Ask knows about the market. Runs by itself at 8am each day.</div>
             <div class="ps-d1-seed-btns">
               <button class="ps-btn ps-btn-primary" id="psUpdateAiBtn" type="button">
                 <span class="ps-btn-ico">🤖</span>
-                <span class="ps-btn-text">Update AI now</span>
+                <span class="ps-btn-text">Refresh now</span>
                 <span class="ps-btn-hint">Fetches latest market intel from worker</span>
               </button>
             </div>
@@ -2238,26 +1800,9 @@
           <div class="ps-log" id="psLog" style="display:none"></div>
         </section>
 
-        <section class="card value-picks-card" id="valuePicksSection">
-          <div class="section-header">
-            <h2><span class="vp-icon">💎</span> Top 10 Value Picks</h2>
-            <p class="vp-subtitle">Cards where the market price is well below model valuation — the best bang for your buck right now</p>
-          </div>
-          <div class="vp-controls">
-            <button class="vp-filter-btn active" data-filter="all">All</button>
-            <button class="vp-filter-btn" data-filter="EN">English</button>
-            <button class="vp-filter-btn" data-filter="JP">Japanese</button>
-            <button class="vp-refresh-btn" id="vpRefreshBtn" title="Rescan">↻</button>
-          </div>
-          <div class="vp-list" id="valuePicksList">
-            <div class="vp-loading">Scanning 26k+ cards for value...</div>
-          </div>
-          <p class="vp-disclaimer">Initial prices from database — enriched with live Collectrics data. Click any card for full analysis.</p>
-        </section>
-
         <!-- How It Works -->
         <details class="card how-card">
-          <summary><h2>How the Model Works</h2></summary>
+          <summary><h2>How the model works</h2></summary>
           <div class="how-content">
             <div class="formula-box"><code>Price = 12.50 × 1.19<sup>PullCost</sup> × 1.41<sup>Desirability</sup></code></div>
             <div class="explanation">
@@ -2274,73 +1819,23 @@
     </div><!-- /#pagePredict -->
 
     <!-- ==== Discover Page ==== -->
-    <div class="page" id="pageDiscover" data-page="discover" style="display:none">
-      <section class="page-intro">
-        <h2 class="page-intro-title">Discover · Agentic Underrated Picks</h2>
-        <p class="page-intro-sub">Cards the model thinks the market hasn't caught up to yet — across Raw and every PSA grade. Higher signal = bigger gap between fundamentals and current price.</p>
-      </section>
-
-      <!-- Underrated Engine (NEW) -->
-      <section class="card underrated-card" id="underratedSection">
-        <div class="section-header">
-          <h2><span class="ur-icon">⚡</span> Underrated Engine</h2>
-          <p class="ur-sub">Pick a format. The engine scans 26k+ cards and ranks the most underrated for that grade — based on market vs model fair value, character pull, set age, and 5yr projected ROI.</p>
-        </div>
-
-        <div class="ur-controls">
-          <div class="ur-format-row" id="urFormatRow" role="tablist" aria-label="Format">
-            <button class="ur-fmt-btn active" data-fmt="raw"  type="button" role="tab">Raw</button>
-            <button class="ur-fmt-btn"        data-fmt="10"   type="button" role="tab">PSA 10</button>
-            <button class="ur-fmt-btn"        data-fmt="9"    type="button" role="tab">PSA 9</button>
-            <button class="ur-fmt-btn"        data-fmt="8"    type="button" role="tab">PSA 8</button>
-            <button class="ur-fmt-btn"        data-fmt="7"    type="button" role="tab">PSA 7</button>
-            <button class="ur-fmt-btn"        data-fmt="6"    type="button" role="tab">PSA 6</button>
-            <button class="ur-fmt-btn"        data-fmt="low"  type="button" role="tab">PSA 1-5</button>
-          </div>
-          <div class="ur-filter-row">
-            <div class="ur-lang-group" role="group" aria-label="Language">
-              <button class="ur-lang-btn active" data-lang="all" type="button">All</button>
-              <button class="ur-lang-btn"        data-lang="EN"  type="button">EN</button>
-              <button class="ur-lang-btn"        data-lang="JP"  type="button">JP</button>
-            </div>
-            <div class="ur-range-group">
-              <label for="urMaxPrice" class="ur-range-lbl">Max entry <span id="urMaxPriceVal">£500</span></label>
-              <input type="range" id="urMaxPrice" min="10" max="2000" step="10" value="500">
-            </div>
-            <button class="ur-run-btn" id="urRunBtn" type="button">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
-              Run scan
-            </button>
-          </div>
-        </div>
-
-        <div class="ur-status" id="urStatus">Pick a format and hit <strong>Run scan</strong>. Raw scan is instant; PSA grades require a PSA 10 anchor and may show fewer matches if live prices haven't synced yet.</div>
-        <div class="ur-summary" id="urSummary" style="display:none"></div>
-        <div class="ur-list" id="urList"></div>
-        <p class="ur-disclaimer">Underrated Score = market discount × character premium × set-age maturity × 5yr ROI projection. Grading cost (~£25) is factored in for PSA grades. Not financial advice.</p>
-      </section>
-
-      <!-- (valuePicksSection and top50Section get moved here on init) -->
-      <div id="discoverMount"></div>
-    </div><!-- /#pageDiscover -->
+    
 
     <!-- ==== Tools Page ==== -->
     <div class="page" id="pageTools" data-page="tools" style="display:none">
-      <section class="page-intro">
-        <h2 class="page-intro-title">Tools</h2>
-        <p class="page-intro-sub">Refresh prices, review duplicates, and inspect how the model works.</p>
-      </section>
-      <div class="predict-tab-bar tools-inner-tab-bar" role="tablist" aria-label="Tools sections">
-        <button class="ptab ptab-active" data-toolstab="sync" role="tab" aria-selected="true">Price Sync</button>
-        <button class="ptab" data-toolstab="account" role="tab" aria-selected="false">Account</button>
-        <button class="ptab" data-toolstab="quicksync" role="tab" aria-selected="false">Quick Sync</button>
-        <button class="ptab" data-toolstab="mapping" role="tab" aria-selected="false">Card Mapping&nbsp;<span class="tools-map-badge" id="toolsMapBadge" style="display:none">0</span></button>
+      <header class="pg-head"><h1 class="pg-title">Settings</h1></header>
+      <div class="seg tools-inner-tab-bar" role="tablist" aria-label="Tools sections">
+        <button class="seg-btn ptab ptab-active" data-toolstab="account" role="tab" aria-selected="true">Account</button>
+        <button class="seg-btn ptab" data-toolstab="quicksync" role="tab" aria-selected="false">Sync code</button>
+        <button class="seg-btn ptab" data-toolstab="sync" role="tab" aria-selected="false">Prices</button>
+        <button class="seg-btn ptab" data-toolstab="display" role="tab" aria-selected="false">Display</button>
+        <button class="seg-btn ptab" data-toolstab="mapping" role="tab" aria-selected="false">EN/JP&nbsp;<span class="tools-map-badge" id="toolsMapBadge" style="display:none">0</span></button>
       </div>
-      <div id="toolsSyncPanel">
+      <div id="toolsSyncPanel" style="display:none">
         <!-- (priceSyncSection and how-card get moved here on init) -->
         <div id="toolsMount"></div>
       </div>
-      <div id="toolsAccountPanel" style="display:none">
+      <div id="toolsAccountPanel">
         <!-- auth content moved here on init -->
       </div>
       <div id="toolsMappingPanel" style="display:none">
@@ -2349,8 +1844,8 @@
       <div id="toolsQsPanel" style="display:none">
         <!-- Personal Sync Code (set once, use on every device) -->
         <div id="tqsPersonalSetup" class="qs-block">
-          <div class="qs-block-label">Your Sync Code</div>
-          <p class="sync-intro" style="margin:0 0 8px">Set a personal code once. Enter it on all your devices and tap Sync — data merges both ways.</p>
+          <div class="qs-block-label">Your sync code</div>
+          <p class="sync-intro" style="margin:0 0 8px">An alternative to signing in. Set a code once, enter it on your other devices, and tap Sync.</p>
           <button class="sync-btn sync-btn-primary qs-gen-btn" id="tqsPersonalGenBtn" type="button">Generate my sync code</button>
           <div class="qs-divider" style="margin:10px 0"><span>or enter one you have</span></div>
           <div class="sync-field">
@@ -2361,7 +1856,7 @@
           <button class="sync-btn sync-btn-ghost" id="tqsPersonalSetSaveBtn" type="button" disabled>Use this code</button>
         </div>
         <div id="tqsPersonalActive" class="qs-block" style="display:none">
-          <div class="qs-block-label">Your Sync Code</div>
+          <div class="qs-block-label">Your sync code</div>
           <div class="qs-code-wrap">
             <div class="qs-code" id="tqsPersonalCodeDisplay">—</div>
             <div class="qs-code-hint">Enter this code on your other devices and tap Sync</div>
@@ -2398,8 +1893,15 @@
           <div class="sync-cloud-log" id="tqsReceiveLog"></div>
         </div>
       </div>
-      <div class="tools-display-section">
-        <div class="tools-display-label">Display</div>
+      <div class="tools-display-section" id="toolsDisplayPanel" style="display:none">
+        <div class="tools-display-row"><label class="tools-display-name" for="currencySelector">Currency</label><select id="currencySelector" class="currency-select">
+            <option value="GBP">£ GBP</option>
+            <option value="USD">$ USD</option>
+            <option value="EUR">€ EUR</option>
+            <option value="JPY">¥ JPY</option>
+            <option value="AUD">A$ AUD</option>
+            <option value="CAD">C$ CAD</option>
+          </select></div>
         <div class="tools-display-row">
           <span class="tools-display-name">Theme</span>
           <div class="theme-picker" id="themePicker" role="group" aria-label="Theme">
@@ -2427,8 +1929,7 @@
       </div>
     </div><!-- /#pageTools -->
 
-    <!-- Full Art Binder dedicated page -->
-    <div class="page" id="pageBudget" data-page="budget" style="display:none">
+        <div class="page" id="pageBudget" data-page="budget" style="display:none">
       <!-- Budget page rendered entirely by JS -->
     </div><!-- /#pageBudget -->
 
@@ -2436,80 +1937,122 @@
       <!-- Vintage page rendered entirely by JS -->
     </div><!-- /#pageVintage -->
 
-<!-- /#pageSets -->
-
-
-
-
-    <!-- Vestigial main close to keep DOM well-formed. Hidden Top 50 placeholder below is moved at init. -->
-    <main style="display:none">
-      <section class="card top50-card" id="top50Section">
-        <div class="top50-header">
-          <div>
-            <h2>Top 50 Picks · Best 5yr ROI by Grade</h2>
-            <p class="card-desc">Highest-conviction cards and the PSA grade that gives the strongest projected return over 5 years. Filtered to cards the model thinks are at fair value or undervalued.</p>
-          </div>
-          <div class="top50-actions">
-            <select id="top50Sort" class="top50-sort" title="Sort by">
-              <option value="roi">5yr ROI (high to low)</option>
-              <option value="upside">Absolute upside (£)</option>
-              <option value="signal">Signal score</option>
-              <option value="value">Lowest entry price</option>
-            </select>
-            <select id="top50Lang" class="top50-sort" title="Language">
-              <option value="all">All languages</option>
-              <option value="EN">English only</option>
-              <option value="JP">Japanese only</option>
-            </select>
-            <button class="top50-refresh" id="top50Refresh" type="button">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
-              Run scan
-            </button>
-          </div>
+<!-- ==== Ideas ====
+         Everything that answers "what else should I buy?" in one place:
+         best buys, best by grade, underrated, worth grading, and avoid. -->
+    <div class="page" id="pageIdeas" data-page="ideas" style="display:none">
+      <header class="pg-head">
+        <h1 class="pg-title">Ideas</h1>
+        <div class="ideas-budget">
+          <label class="ideas-budget-lbl" for="homeBudgetInput">Max per card</label>
+          <input type="range" id="homeBudgetSlider" class="home-budget-slider if-open" min="100" max="5000" step="50" value="5000" aria-label="Max per card">
+          <span class="ideas-budget-in">£<input type="number" id="homeBudgetInput" class="home-budget-input" min="100" step="50" placeholder="No limit" inputmode="numeric"></span>
+          <button id="homeBudgetGo" class="pg-btn" type="button">Set</button>
         </div>
-        <div class="top50-status" id="top50Status">Click “Run scan” to rank cards by 5‑year ROI across PSA grades.</div>
-        <div class="top50-results" id="top50Results" style="display:none">
-          <div class="top50-table-wrap">
-            <table class="top50-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Card</th>
-                  <th>Set</th>
-                  <th>Best Grade</th>
-                  <th>Entry</th>
-                  <th>5yr Target</th>
-                  <th>5yr ROI</th>
-                  <th>Signal</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody id="top50TableBody"></tbody>
-            </table>
-          </div>
+      </header>
+      <div class="seg" id="ideasTabs" role="tablist" aria-label="Ideas">
+        <button class="seg-btn is-on" data-ideas="best" type="button" role="tab" aria-selected="true">Best buys</button>
+        <button class="seg-btn" data-ideas="grade" type="button" role="tab" aria-selected="false">By grade</button>
+        <button class="seg-btn" data-ideas="under" type="button" role="tab" aria-selected="false">Underrated</button>
+        <button class="seg-btn" data-ideas="grading" type="button" role="tab" aria-selected="false">Grading</button>
+        <button class="seg-btn" data-ideas="avoid" type="button" role="tab" aria-selected="false">Avoid</button>
+      </div>
+      <div class="ideas-panel" data-ideas-panel="best">
+        <div class="fit-list" id="ideasBest"></div>
+        <section class="wl-sec" id="hTabPullbacks" style="display:none">
+          <h2 class="wl-h">Pullbacks <span class="wl-note" id="homePullbacksSub"></span></h2>
+          <div id="homePullbacks"></div>
+        </section>
+      </div>
+      <div class="ideas-panel" data-ideas-panel="grade" hidden>
+        <div class="chips" id="soGradeToggle">
+          <button class="chip is-on" data-grade="raw" type="button">Raw</button>
+          <button class="chip" data-grade="psa10" type="button">PSA 10</button>
+          <button class="chip" data-grade="psa9" type="button">PSA 9</button>
+          <button class="chip" data-grade="psa8" type="button">PSA 8</button>
+          <button class="chip" data-grade="psa7" type="button">PSA 7</button>
+          <button class="chip" data-grade="psa6" type="button">PSA 6</button>
+          <button class="chip" data-grade="psa5" type="button">PSA 5</button>
+          <button class="chip" data-grade="psa4" type="button">PSA 4</button>
+          <button class="chip" data-grade="vintage" type="button">Vintage</button>
+          <button class="chip" data-grade="spike" type="button">Spike watch</button>
+          <button class="chip" data-grade="grade" type="button">Raw, then grade</button>
+          <button class="chip" data-grade="mass" type="button">Mass grade</button>
         </div>
-      </section>
-    </main>
+        <div class="chips chips-sub" id="soSubFilter" style="display:none"></div>
+        <div class="list-note"><span id="soSubtitle"></span><button class="wl-link" id="soRefreshBtn" type="button" onclick="_soRefreshPrices()">Refresh prices</button></div>
+        <div class="fit-list" id="soCarousel"></div>
+      </div>
+      <div class="ideas-panel" data-ideas-panel="under" hidden>
+        <div id="underratedSection">
+          <div class="chips" id="urFormatRow">
+            <button class="chip ur-fmt-btn is-on" data-fmt="raw" type="button">Raw</button>
+            <button class="chip ur-fmt-btn" data-fmt="10" type="button">PSA 10</button>
+            <button class="chip ur-fmt-btn" data-fmt="9" type="button">PSA 9</button>
+            <button class="chip ur-fmt-btn" data-fmt="8" type="button">PSA 8</button>
+            <button class="chip ur-fmt-btn" data-fmt="7" type="button">PSA 7</button>
+            <button class="chip ur-fmt-btn" data-fmt="6" type="button">PSA 6</button>
+            <button class="chip ur-fmt-btn" data-fmt="low" type="button">PSA 1-5</button>
+          </div>
+          <div class="chips chips-sub">
+            <button class="chip ur-lang-btn is-on" data-lang="all" type="button">All</button>
+            <button class="chip ur-lang-btn" data-lang="EN" type="button">English</button>
+            <button class="chip ur-lang-btn" data-lang="JP" type="button">Japanese</button>
+          </div>
+          <div class="list-note" id="urStatus"></div>
+          <div class="fit-list" id="urList"></div>
+        </div>
+      </div>
+      <div class="ideas-panel" data-ideas-panel="grading" hidden>
+        <h2 class="wl-h">From your watchlist <span class="wl-n" id="homeGradingCount"></span></h2>
+        <div id="homeGradingListWishlist"></div>
+        <h2 class="wl-h">From best buys <span class="wl-n" id="homeRecoGradingCount"></span></h2>
+        <div id="homeRecoGradingList"><div class="home-empty">Scanning…</div></div>
+        <section class="home-section-wrap" id="homeAiG10Wrap" style="display:none">
+              <div class="home-section-hd">
+                <div class="home-section-title">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                  AI Graded · PSA 10
+                </div>
+                <span class="home-count-badge" id="homeAiG10Count">0</span>
+              </div>
+              <div class="home-scroll-row home-reco-rows" id="homeAiG10List"></div>
+            </section>
+        <section class="home-section-wrap" id="homeAiG9Wrap" style="display:none">
+              <div class="home-section-hd">
+                <div class="home-section-title">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+                  AI Graded · PSA 9
+                </div>
+                <span class="home-count-badge" id="homeAiG9Count">0</span>
+              </div>
+              <div class="home-scroll-row home-reco-rows" id="homeAiG9List"></div>
+            </section>
+        <section class="home-section-wrap" id="homeGradeCandWrap" style="display:none">
+              <div class="home-section-hd">
+                <div class="home-section-title">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+                  Grade Candidates
+                </div>
+                <span class="home-count-badge" id="homeGradeCandCount">0</span>
+                <button class="home-section-refresh" id="homeGradeCandRefresh" title="Remove stale and already-graded entries">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+                </button>
+              </div>
+              <div class="home-scroll-row home-reco-rows" id="homeGradeCandList"></div>
+            </section>
+      </div>
+      <div class="ideas-panel" data-ideas-panel="avoid" hidden>
+        <p class="pg-sub">Cards the model expects to lose ground at today's price.</p>
+        <div class="fit-list" id="ideasAvoid"></div>
+      </div>
+    </div><!-- /#pageIdeas -->
 
     <div class="loading-overlay" id="loadingOverlay"><div class="loading-spinner"></div><p>Loading card database...</p></div>
 
     <!-- PokeKnow page — card search + AI analyst -->
     <div class="page pkn-page" id="pageKnow" data-page="know" style="display:none">
-    <header class="pkn-page-hd">
-      <svg class="pkn-logo" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="12" cy="12" r="10.5"/>
-        <line x1="1.5" y1="12" x2="8.8" y2="12"/>
-        <line x1="15.2" y1="12" x2="22.5" y2="12"/>
-        <circle cx="12" cy="12" r="3.2"/>
-        <path d="M10.39 10.09 A2.5 2.5 0 0 0 13.61 10.09" stroke-width="1.3" fill="none"/>
-        <path d="M9.11 8.55 A4.5 4.5 0 0 0 14.89 8.55" stroke-width="1.1" stroke-opacity="0.65" fill="none"/>
-        <path d="M7.83 7.02 A6.5 6.5 0 0 0 16.17 7.02" stroke-width="0.9" stroke-opacity="0.32" fill="none"/>
-        <circle class="pkn-logo-dot" cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>
-      </svg>
-      <div class="pkn-title-wrap">
-        <div class="pkn-title">PokeKnow</div>
-        <div class="pkn-sub">Sees your portfolio, wishlist &amp; market in real time</div>
-      </div>
+    <header class="pg-head"><h1 class="pg-title">Ask</h1>
       <div class="ai-chat-header-actions">
         <button class="ai-chat-icon-btn" id="aiChatSettings" title="Settings">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -2542,7 +2085,7 @@
 
     <!-- Unified search — cards and AI in one bar -->
     <form class="ai-chat-form" id="aiChatForm">
-      <textarea id="aiChatInput" rows="1" placeholder="Search cards or ask anything — vintage PSA 9, should I sell Mewtwo, alt art deals…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+      <textarea id="aiChatInput" rows="1" placeholder="Ask about a card, a price or a deal" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
       <button class="ai-chat-send" type="submit" title="Send (Enter)">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
       </button>
@@ -2558,33 +2101,7 @@
     <div class="ai-chat-messages" id="aiChatMessages"></div>
     </div><!-- /#pageKnow -->
 
-    <!-- ==== Standouts Page ==== -->
-    <div class="page" id="pageStandouts" data-page="standouts" style="display:none">
-      <section class="page-intro so-page-intro">
-        <div class="so-title-row">
-          <h2 class="page-intro-title">Standouts</h2>
-          <div class="so-grade-toggle" id="soGradeToggle">
-            <button class="sgt-btn active" data-grade="raw" type="button">Raw</button>
-            <button class="sgt-btn" data-grade="psa4" type="button">PSA 4</button>
-            <button class="sgt-btn" data-grade="psa5" type="button">PSA 5</button>
-            <button class="sgt-btn" data-grade="psa6" type="button">PSA 6</button>
-            <button class="sgt-btn" data-grade="psa7" type="button">PSA 7</button>
-            <button class="sgt-btn" data-grade="psa8" type="button">PSA 8</button>
-            <button class="sgt-btn" data-grade="psa9" type="button">PSA 9</button>
-            <button class="sgt-btn" data-grade="psa10" type="button">PSA 10</button>
-            <button class="sgt-btn sgt-btn--vintage" data-grade="vintage" type="button">Vintage</button>
-            <button class="sgt-btn sgt-btn--mass" data-grade="mass" type="button">Mass Grade</button>
-            <button class="sgt-btn sgt-btn--spike" data-grade="spike" type="button">Spike Watch</button>
-            <button class="sgt-btn sgt-btn--grade" data-grade="grade" type="button">Buy Raw + Grade</button>
-          </div>
-        </div>
-        <p class="page-intro-sub" id="soSubtitle">Standout cards on the market within your per-card budget — ranked by grading premium and entry opportunity.</p>
-        <button class="so-refresh-btn" id="soRefreshBtn" type="button" onclick="_soRefreshPrices()">↻ Refresh Prices</button>
-        <div class="so-sub-filter" id="soSubFilter" style="display:none"></div>
-      </section>
-      <div class="so-carousel" id="soCarousel"></div>
-      <div class="so-dots" id="soDots"></div>
-    </div><!-- /#pageStandouts -->
+        
     <div class="so-progress-popup" id="soProgressPopup" style="display:none">
       <div class="so-progress-header">
         <span class="so-progress-title">Refreshing prices</span>
@@ -2597,20 +2114,10 @@
     </div>
 
     <!-- ==== AI Analysis Page ==== -->
-    <div class="page" id="pageAnalysis" data-page="analysis" style="display:none">
-      <section class="page-intro">
-        <h2 class="page-intro-title">AI Analysis</h2>
-        <p class="page-intro-sub">Strategic intelligence across your collection and wishlist.</p>
-      </section>
-      <div id="aiAnalysisBody"></div>
-    </div><!-- /#pageAnalysis -->
 
     <!-- ==== National Pokédex Page ==== -->
     <div class="page" id="pagePokedex" data-page="pokedex" style="display:none">
-      <section class="page-intro">
-        <h2 class="page-intro-title">National Pokédex</h2>
-        <p class="page-intro-sub">1025 Pokémon — TCG cards across all languages.</p>
-      </section>
+      <header class="pg-head"><h1 class="pg-title">Pokédex</h1></header>
       <div id="pokedexBody"></div>
     </div><!-- /#pagePokedex -->
 
@@ -2842,65 +2349,9 @@
     </div>
   </div>
 
-  <script src="data/cards-db.js?v=20261112c"></script>
-  <script src="data/sets-db.js?v=20261112c"></script>
-  <script src="data/pokedex-db.js?v=20261112c"></script>
-  <!-- Homepage PiP card preview (fullscreen bottom-sheet) -->
-  <div id="homePip" class="home-pip" style="display:none" role="dialog" aria-modal="true" aria-label="Card preview">
-    <div class="home-pip-bg" id="homePipBg"></div>
-    <div class="home-pip-sheet" id="homePipSheet">
-      <div class="home-pip-handle"></div>
-      <div class="home-pip-layout">
-        <img id="homePipImg" class="home-pip-img" src="" alt="" decoding="async" onerror="this.style.display='none'">
-        <div class="home-pip-body">
-          <div id="homePipName" class="home-pip-name"></div>
-          <div id="homePipSet" class="home-pip-set"></div>
-          <div class="pip-stats">
-            <div class="pip-stat">
-              <div class="pip-stat-label">Market <span id="homePipLiveDot" class="pip-live-dot" style="display:none"></span></div>
-              <div id="homePipPrice" class="pip-stat-val pip-accent"></div>
-            </div>
-            <div class="pip-stat">
-              <div class="pip-stat-label">PSA 10</div>
-              <div id="homePipPsa10" class="pip-stat-val"></div>
-            </div>
-            <div class="pip-stat">
-              <div class="pip-stat-label">5yr</div>
-              <div id="homePipPotential" class="pip-stat-val pip-upside"></div>
-              <div id="homePipPotentialRationale" class="pip-potential-rationale"></div>
-            </div>
-          </div>
-          <div class="pip-maxbuy">
-            <div class="pip-maxbuy-header">
-              <span class="pip-stat-label">Max buy</span>
-              <select id="homePipGrade" class="pip-grade-select">
-                <option value="raw">Raw</option>
-                <option value="7">PSA 7</option>
-                <option value="8">PSA 8</option>
-                <option value="9">PSA 9</option>
-                <option value="10">PSA 10</option>
-              </select>
-            </div>
-            <div id="homePipMaxBuy" class="pip-stat-val pip-accent"></div>
-          </div>
-        </div>
-      </div>
-      <div class="home-pip-btns">
-        <button id="homePipView" class="home-pip-view-btn">View full card ↗</button>
-        <button id="homePipWish"  class="home-pip-action-btn" title="Add to wishlist">♡</button>
-        <button id="homePipWatch" class="home-pip-action-btn" title="Add to watchlist">◎</button>
-        <button id="homePipCollapse" class="home-pip-collapse-btn" title="Minimise">⊟</button>
-        <button id="homePipClose" class="home-pip-close-btn" title="Close">✕</button>
-      </div>
-    </div>
-    <div class="home-pip-pill" id="homePipPill">
-      <span id="homePipPillName" class="pip-pill-name"></span>
-      <span id="homePipPillPrice" class="pip-pill-price"></span>
-      <button class="pip-pill-btn" id="homePipExpand" title="Expand">↑</button>
-      <button class="pip-pill-btn" id="homePipCloseFromPill" title="Close">✕</button>
-    </div>
-  </div>
-
+  <script src="data/cards-db.js?v=20261222a"></script>
+  <script src="data/sets-db.js?v=20261222a"></script>
+  <script src="data/pokedex-db.js?v=20261222a"></script>
   <!-- Snapshot modal — screenshot-ready card summary -->
   <div class="snapshot-modal" id="snapshotModal" style="display:none" role="dialog" aria-modal="true" aria-label="Card snapshot">
     <div class="snapshot-backdrop" id="snapshotBackdrop"></div>
@@ -2914,7 +2365,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261112c"></script>
+  <script src="app.js?v=20261222a"></script>
   <script>
     if ('serviceWorker' in navigator) {
       // Defer SW registration until page is fully loaded to avoid competing

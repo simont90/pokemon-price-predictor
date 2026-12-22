@@ -95,7 +95,7 @@ The app is built for the foldable as well as regular iPhones:
   set). Dialogs present from the web view's own window, so they land on the
   right scene when the app is beside another app or on either display.
 
-![iPhone Duo preview: folded, unfolded portrait, unfolded landscape](docs/iphone-duo-preview.png)
+![iPhone Duo preview: Watchlist and a card, opened and closed](docs/iphone-duo-preview.png)
 
 *Headless browser render at Duo sizes (dark mode, buster `20261031b`) — not the iOS simulator; card art blocked in that environment.*
 
@@ -155,7 +155,7 @@ TestFlight & App Store, letting Xcode manage the build number.
 ### Sign in with Apple
 
 Signing in with Apple is a second way into the same worker accounts as the
-username/password sign-in on the Tools → Account tab. In the app it uses
+username/password sign-in under More → Settings → Account. In the app it uses
 Apple's native sheet (`AppleSignInBridge.swift`, exposed to the page as
 `window.webkit.messageHandlers.appleSignIn`); on the website it uses Apple's
 JS popup. Both post Apple's identity token to the worker's `POST /auth/apple`,

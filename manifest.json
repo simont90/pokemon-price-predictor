@@ -1,7 +1,7 @@
 {
   "name": "Pokémon Price Predictor",
   "short_name": "Price Predictor",
-  "description": "Pokémon TCG card valuation and collection app",
+  "description": "When to buy the Pokémon cards you are watching, priced in GBP",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0a0b12",

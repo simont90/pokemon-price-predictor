@@ -5,7 +5,7 @@
    PriceCharting primary + pokemontcg.io fallback
    Auto-calibrated desirability · 5-year forecast
    Live GBP conversion · eBay deal checker
-   Portfolio tracker · HOLD/BUY/SELL signals
+   One watchlist with buy triggers · HOLD/BUY signals
    PriceCharting grading data + ROI
    ======================================== */
 
@@ -748,7 +748,6 @@ async function init() {
   _setupCardAiOverlay();
   setupCompare();
   setupScreener();
-  setupValuePicks();
   initPriceHistoryControls();
   setupQuickLookup();
   setupPCOverride();
@@ -763,20 +762,18 @@ async function init() {
   setupManualAdd();
   setupEditCard();
   setupImageLightbox();
-  setupWatchlist();
-  setupTop50();
   setupPriceSync();
   setupCardGrader();
   initForecastInteractivity();
   setupPriceInsight();
   setupAiChat();
   setupTheme();
-  _setupMarketBrief();
   setupPageNav();
   setupUnderrated();
   setupPWANav();
   setupCollapsibleSections();
-  setupCardLinksToggle();
+  setupIdeas();
+  setupCardView();
   setupCardEditToggle();
   setupHeaderMenu();
   // Bring back any cards the user has manually added in past sessions, then
@@ -796,8 +793,8 @@ async function init() {
     $('searchCount').textContent =
       `${cardData.count.toLocaleString()} cards (${enCount.toLocaleString()} EN + ${jpCount.toLocaleString()} JP${cnPart}${krPart}${userSuffix})`;
   }
+  setupWatchlist();
   updateAll();
-  _setupHomePip();
   // Global 6AM GMT refresh: fetch live prices for all tracked cards once per day.
   setTimeout(() => { try { _globalRefreshIfDue(); } catch {} }, 800);
   // Hydrate price cache from worker cron warm-up (prices pre-fetched at 3AM UTC).
@@ -1703,11 +1700,6 @@ function findCounterparts(card) {
   };
 }
 
-function hasCounterpart(card) {
-  const r = findCounterparts(card);
-  return !!(r && r.primary);
-}
-
 // Build a compact EN-vs-JP recommendation given a card and its counterpart
 function buildCounterpartRecommendation(card) {
   const cp = findCounterparts(card);
@@ -1978,165 +1970,6 @@ function _cpFactLine(card) {
   return bits.join('. ') + '. Weigh this when recommending a route — the cheaper language is often the same artwork.';
 }
 
-function _counterpartFlagLegacy(card) {
-  const wrap = document.getElementById('counterpartFlag');
-  if (!wrap) return;
-  if (!card) { wrap.style.display = 'none'; return; }
-
-  const rec = buildCounterpartRecommendation(card);
-  if (!rec) { wrap.style.display = 'none'; return; }
-
-  wrap.style.display = 'flex';
-  wrap.classList.remove('verdict-buy-jp', 'verdict-buy-en', 'verdict-tie', 'verdict-link-only', 'verdict-manual');
-  wrap.classList.add('verdict-' + rec.verdict);
-
-  const badge = document.getElementById('cpBadge');
-  const headline = document.getElementById('cpHeadline');
-  const prices = document.getElementById('cpPrices');
-  const reason = document.getElementById('cpReason');
-  const openBtn = document.getElementById('cpOpenBtn');
-  const compareBtn = document.getElementById('cpCompareBtn');
-
-  // Headline + badge text per verdict
-  const isJPSelf = card.lang === 'JP';
-  const isManual = !!getCPOverride(card.i);
-  if (rec.verdict === 'buy-jp') {
-    badge.textContent = rec.verdictByRoi ? 'JP long-term' : 'Get the JP';
-    headline.innerHTML = rec.verdictByRoi
-      ? `<strong>Japanese version is the smarter long-term buy</strong>`
-      : `<strong>Japanese version is the value pick</strong>`;
-  } else if (rec.verdict === 'buy-en') {
-    badge.textContent = rec.verdictByRoi ? 'EN long-term' : 'Get the EN';
-    headline.innerHTML = rec.verdictByRoi
-      ? `<strong>English version is the smarter long-term buy</strong>`
-      : `<strong>English version is cheaper here</strong>`;
-  } else if (rec.verdict === 'tie') {
-    badge.textContent = 'Toss-up';
-    headline.innerHTML = `<strong>Either version works</strong>`;
-  } else {
-    badge.textContent = 'Counterpart';
-    headline.innerHTML = `${isJPSelf ? 'English' : 'Japanese'} counterpart found`;
-  }
-  if (isManual) {
-    badge.textContent = 'Manual pick';
-    wrap.classList.add('verdict-manual');
-  } else {
-    wrap.classList.remove('verdict-manual');
-  }
-
-  // Price cells — self on left, counterpart on right
-  const selfLang = isJPSelf ? 'JP' : 'EN';
-  const otherLang = rec.otherLang;
-  const selfFlag = isJPSelf ? '🇯🇵' : '🇬🇧';
-  const otherFlag = otherLang === 'JP' ? '🇯🇵' : '🇬🇧';
-  const selfPriceTxt = rec.selfGBP > 0 ? `£${rec.selfGBP.toFixed(2)}` : '—';
-  const otherPriceTxt = rec.otherGBP > 0 ? `£${rec.otherGBP.toFixed(2)}` : '—';
-  const selfCheaper = rec.cheaper === card;
-  const otherCheaper = !selfCheaper && rec.verdict !== 'tie' && rec.verdict !== 'link-only';
-  const selfCellCls = (rec.verdict !== 'tie' && rec.verdict !== 'link-only') ? (selfCheaper ? 'is-cheaper' : 'is-pricier') : '';
-  const otherCellCls = (rec.verdict !== 'tie' && rec.verdict !== 'link-only') ? (otherCheaper ? 'is-cheaper' : 'is-pricier') : '';
-
-  // Tier labels for transparency — user should see if matching SIR-to-DR
-  const tierLabel = (c) => {
-    const t = counterpartTier(c);
-    const map = { SIR: 'Special Illustration', IR: 'Illustration Rare', UR: 'Ultra Rare', RR: 'Double Rare', HR: 'Hyper Rare', AR: 'Art Rare', PR: 'Promo' };
-    return c.r || map[t] || '';
-  };
-  const selfTier = tierLabel(card);
-  const otherTier = tierLabel(rec.other);
-  const tierMismatch = counterpartTier(card) !== counterpartTier(rec.other) && selfTier && otherTier;
-
-  prices.innerHTML = `
-    <div class="cp-price-cell ${selfCellCls}">
-      <span class="cp-price-lang">${selfFlag} ${selfLang} · This card</span>
-      <span class="cp-price-amt">${selfPriceTxt}</span>
-      <span class="cp-price-name">${esc(card.s || '')}${card.cn ? ' #' + card.cn : ''}${selfTier ? ' · ' + esc(selfTier) : ''}</span>
-    </div>
-    <div class="cp-price-arrow">↔</div>
-    <div class="cp-price-cell ${otherCellCls}">
-      <span class="cp-price-lang">${otherFlag} ${otherLang} · Counterpart</span>
-      <span class="cp-price-amt">${otherPriceTxt}</span>
-      <span class="cp-price-name">${esc(rec.other.s || '')}${rec.other.cn ? ' #' + rec.other.cn : ''}${otherTier ? ' · ' + esc(otherTier) : ''}</span>
-    </div>
-  `;
-
-  // If tiers don't match, prepend a transparency note so user isn't misled
-  let reasonHtml = rec.reason;
-  if (tierMismatch && rec.verdict !== 'link-only') {
-    reasonHtml = `<em style="color:var(--accent)">Note:</em> the closest match in our database is a different rarity tier (${esc(selfTier)} ↔ ${esc(otherTier)}) — the artwork won't be identical. ${reasonHtml}`;
-  }
-  reason.innerHTML = reasonHtml;
-
-  // Buyer scenario advisories
-  const scenariosEl = document.getElementById('cpScenarios');
-  if (scenariosEl) {
-    if (rec.scenarios && rec.scenarios.length && rec.verdict !== 'link-only') {
-      const winnerChip = (w) => {
-        if (!w || w === 'TIE') return '<span class="cp-sw cp-sw-tie">— Either</span>';
-        return `<span class="cp-sw cp-sw-${w.toLowerCase()}">★ ${w}</span>`;
-      };
-      scenariosEl.innerHTML = rec.scenarios.map(s =>
-        `<div class="cp-scenario">
-          <div class="cp-scenario-head">
-            <span class="cp-scenario-label">${s.label}</span>
-            ${winnerChip(s.winner)}
-          </div>
-          <span class="cp-scenario-text">${s.text}</span>
-        </div>`
-      ).join('');
-
-      // JP PSA 10 manual input — shown when grade scenarios can't compare
-      if (rec.needsJpPsa10 && rec.jpCardRef) {
-        const jp = rec.jpCardRef;
-        const existing = rec.jpPsa10Manual;
-        const existingHtml = existing
-          ? `<span class="cp-jp10-saved">Saved £${existing.gbp.toFixed(0)} · ${existing.date}</span>`
-          : '';
-        scenariosEl.innerHTML += `
-          <div class="cp-jp10-row" id="cpJp10Row">
-            <span class="cp-jp10-label">JP PSA 10 price</span>
-            <input id="cpJp10Input" class="cp-jp10-input" type="number" min="0" step="0.01"
-              placeholder="£ market price" value="${existing ? existing.gbp : ''}">
-            <button id="cpJp10Save" class="cp-jp10-save" type="button" data-cardid="${esc(jp.i)}">Save</button>
-            ${existingHtml}
-          </div>`;
-        const saveBtn = scenariosEl.querySelector('#cpJp10Save');
-        if (saveBtn) {
-          saveBtn.addEventListener('click', () => {
-            const input = scenariosEl.querySelector('#cpJp10Input');
-            const gbp = parseFloat(input?.value || '');
-            if (!gbp || gbp <= 0) { if (input) input.style.outline = '1px solid var(--red)'; return; }
-            const d = new Date();
-            const dateStr = `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}`;
-            setJpPsa10Override(jp.i, gbp, dateStr);
-            renderCounterpartFlag(selectedCard);
-          });
-        }
-      }
-
-      scenariosEl.style.display = 'flex';
-    } else {
-      scenariosEl.style.display = 'none';
-    }
-  }
-
-  // Wire actions
-  openBtn.textContent = `Open ${otherLang} version →`;
-  openBtn.onclick = () => selectCard(rec.other.i);
-  compareBtn.onclick = () => {
-    // Pin both into the compare slots and open the panel
-    compareSlots[0] = snapshotCardForCompare(card);
-    compareSlots[1] = snapshotCardForCompare(rec.other);
-    saveCompare();
-    renderCompare();
-    updateCompareButton();
-    openComparePanel();
-  };
-
-  // Background: warm the counterpart's live price so the next paint has live data
-  warmCounterpartLivePrice(rec.other);
-}
-
 // Fetch counterpart's live price into cache (no UI change), then re-render the flag.
 let _counterpartWarmId = null;
 async function warmCounterpartLivePrice(other) {
@@ -2181,12 +2014,7 @@ function setupSearch() {
     input.value = '';
     clear.style.display = 'none';
     $('searchResults').classList.remove('open');
-  });
-
-  document.addEventListener('click', (e) => {
-    if (!e.target.closest('.search-section')) {
-      $('searchResults').classList.remove('open');
-    }
+    input.focus();
   });
 
   // All / English / Japanese segment — re-runs the current query on change
@@ -2195,7 +2023,7 @@ function setupSearch() {
     if (!btn) return;
     _searchLangFilter = btn.dataset.lang;
     document.querySelectorAll('#searchLangSeg .search-seg-btn')
-      .forEach(b => b.classList.toggle('search-seg-active', b === btn));
+      .forEach(b => { b.classList.toggle('search-seg-active', b === btn); b.classList.toggle('is-on', b === btn); });
     if (input.value.length >= 2) doSearch(input.value);
   });
 }
@@ -2265,55 +2093,34 @@ function doSearch(query) {
 
   results.innerHTML = matches.map(c => {
     const numLabel = c.cn && c.ct ? `#${c.cn}/${c.ct}` : c.cn ? `#${c.cn}` : '';
-    const seriesLabel = c.sr && c.sr !== 'Scarlet & Violet' ? `<span class="meta-series">${esc(c.sr)}</span>` : '';
     const isJP = c.lang === 'JP';
-    const isCN = c.lang === 'CN';
-    const isKR = c.lang === 'KR';
-    const langBadge = isJP ? '<span class="lang-badge jp">JP</span>' : isCN ? '<span class="lang-badge cn">CN</span>' : isKR ? '<span class="lang-badge kr">KR</span>' : '';
-    const jpNameLabel = isJP && c.nj ? `<span class="jp-name">${esc(c.nj)}</span>` : '';
-    const cpFlag = hasCounterpart(c) ? `<span class="search-result-cp-flag" title="${isJP || isCN || isKR ? 'English' : 'Japanese'} counterpart available">⇄ ${isJP || isCN || isKR ? 'EN' : 'JP'}</span>` : '';
     // Show cached live price if available, else static
     const cached = getCachedPrice(c.i);
     const displayPrice = cached ? (cached.market || cached.mid || c.p) : c.p;
-    const isLive = !!cached;
-    const priceLabel = displayPrice > 0 ? `
-        <span class="gbp">${fmtGBP(displayPrice)}</span>
-        <span class="usd">${fmtUSD(displayPrice)}</span>
-        ${isLive ? '<span class="live-dot" title="Live price"></span>' : ''}` : '<span class="no-price">No price data</span>';
-    // Taste score: likelihood the owner wants this card, from their collection
-    // habits + the model's view. Uses the light taste-only path (no model run
-    // per keystroke); the full blended score lands when the card is opened.
-    let tasteChip = '';
+    // How closely it matches the cards already watched and searched for. Uses the
+    // light taste-only path, so no model run per keystroke.
+    let taste = '';
     try {
       const tp = tasteGetProfile();
       if (tp.items >= TASTE_MIN_ITEMS) {
         const tm = _tasteMatch(c, tp);
         const pct = Math.round((tm.taste * 0.65 + 0.5 * 0.35) * 100);
-        const tCls = pct >= TASTE_AUTO_ADD ? 'taste-hi' : pct >= 45 ? 'taste-mid' : 'taste-lo';
-        tasteChip = `<span class="taste-badge ${tCls}" title="Likelihood you'd want this${tm.reasons.length ? ' — ' + tm.reasons.join(', ') : ''}">◆ ${pct}%</span>`;
+        taste = `<div class="wl-col wl-fig if-open" title="How closely it matches cards you watch${tm.reasons.length ? ': ' + esc(tm.reasons.join(', ')) : ''}"><b>${pct}%</b><span>your taste</span></div>`;
       }
     } catch (e) {}
     return `
-    <div class="search-result-item${isJP ? ' jp-card' : isCN ? ' cn-card' : isKR ? ' kr-card' : ''}" data-id="${c.i}">
-      ${`<img class="search-result-img" src="${_hiresUrl(getCardImg(c))}" alt="" loading="lazy" decoding="async" onerror="_onImgError(this)">`}
-      <div class="search-result-info">
-        <div class="search-result-name">${langBadge}${esc(c.n)}${cpFlag}${jpNameLabel}</div>
-        <div class="search-result-meta">
-          <span>${esc(c.s)}</span>
-          ${numLabel ? `<span class="meta-num">${numLabel}</span>` : ''}
-          ${c.r ? `<span style="color:var(--accent)">${esc(c.r)}</span>` : ''}
-          ${seriesLabel}
-          ${tasteChip}
-        </div>
-        ${c.p > 0 ? _cardScoreBadgeHtml(c) : ''}
-      </div>
-      <div class="search-result-price">${priceLabel}
-      </div>
+    <div class="wl-row search-result-item" data-id="${c.i}" role="link" tabindex="0">
+      ${_thumb(c)}
+      <div class="wl-main"><div class="wl-name">${esc(c.n)}${_langTag(c)}${isJP && c.nj ? `<span class="sr-jp">${esc(c.nj)}</span>` : ''}</div>
+        <div class="wl-sub"><span class="wl-set">${esc([c.s, numLabel].filter(Boolean).join(' '))}</span>${c.r ? `<span class="wl-set if-open">${esc(c.r)}</span>` : ''}</div></div>
+      ${taste}
+      <div class="wl-col wl-now">${displayPrice > 0 ? `<b>${fmtShort(usdToGbp(displayPrice))}</b><span>${cached ? 'live' : 'raw'}</span>` : '<b>—</b><span>no price</span>'}</div>
     </div>
   `}).join('');
 
   results.querySelectorAll('.search-result-item').forEach(el => {
     el.addEventListener('click', () => selectCard(el.dataset.id));
+    el.addEventListener('keydown', e => { if (e.key === 'Enter') selectCard(el.dataset.id); });
     // Prefetch price data after 180 ms hover so it's cached by the time the user clicks.
     let _pt;
     el.addEventListener('mouseenter', () => {
@@ -3099,7 +2906,7 @@ async function fetchLivePrice(card) {
     content.style.display = 'none';
     // Collectr and the PSA controls sit outside this block and keep working,
     // so say so rather than implying the whole panel is dead.
-    status.textContent = 'No live PriceCharting match — Collectr and PSA below still work';
+    status.textContent = 'No PriceCharting match for this card.';
     status.style.display = 'block';
   } finally {
     if (_priorityFetchRelease === release) {
@@ -3327,17 +3134,6 @@ async function fetchCollectricsSearchData(card) {
   };
 }
 
-
-// Extract a short variant label from a PriceCharting product name
-function _pcVariantLabel(pcName) {
-  if (!pcName) return 'Unlimited';
-  const n = pcName.toLowerCase();
-  if (/1st.?edition|first.?edition/.test(n)) return '1st Edition';
-  if (/shadowless/.test(n)) return 'Shadowless';
-  if (/non.?holo/.test(n)) return 'Non-Holo';
-  if (/reverse.?holo/.test(n)) return 'Rev. Holo';
-  return 'Unlimited';
-}
 
 // Update just the PC price cells (ungraded/psa10/psa9/ace10/ace9/roi/matchName)
 // Used by renderLivePrice and switchMarketPCVariant so they stay in sync.
@@ -3979,7 +3775,11 @@ function selectCard(id) {
   if (!cardData) return;
   const card = getCardById(id) || _synthCardFromCollections(id);
   if (!card) return;
+  if (!selectedCard || selectedCard.i !== card.i) { _cardTab = 'overview'; _cvGrade = null; _lastSignal = null; }
   selectedCard = card;
+  _noteRecent(card.i);
+  _activePrintVariant = 'unlimited';   // a print picked on the last card does not carry over
+  document.getElementById('pagePredict')?.classList.add('cv-open');
   _holdWinnerKey = null;  // reset until renderHoldStrategy runs for this card
   // Open on the print you actually hold, so a card in the collection lands on
   // its own "Keep" verdict rather than on a buy recommendation for a print you
@@ -4018,20 +3818,9 @@ function selectCard(id) {
   livePriceFetchId++;
 
   $('searchResults').classList.remove('open');
-  $('searchInput').value = card.n;
 
   const section = $('selectedCardSection');
   section.style.display = 'block';
-
-  // Populate back-bar title
-  const _navName = document.getElementById('cardNavName');
-  const _navSub  = document.getElementById('cardNavSub');
-  if (_navName) _navName.textContent = card.n;
-  if (_navSub) {
-    const _setName = setsData?.[card.sc]?.name || card.sc || '';
-    const _year    = setsData?.[card.sc]?.year  || '';
-    _navSub.textContent = [_setName, card.cn ? '#' + card.cn : '', _year].filter(Boolean).join(' · ');
-  }
 
   // Reset insights grid + new sections until async data populates them
   const _insGrid = document.getElementById('cardInsightsGrid');
@@ -4072,27 +3861,6 @@ function selectCard(id) {
     enImg.onclick = () => openImageLightbox(getCardImg(card), card.n);
     $('cardImageJp').style.display = 'none';
   }
-  const _heroBg = $('cardHeroBg');
-  if (_heroBg) {
-    const _newHeroSrc = getCardImg(card);
-    const _seq = (_heroBg._heroSeq = (_heroBg._heroSeq || 0) + 1);
-    _heroBg.classList.remove('hero-loaded');
-    _heroBg.style.backgroundImage = '';
-    const _pre = new Image();
-    _pre.src = _newHeroSrc;
-    const _ready = typeof _pre.decode === 'function'
-      ? _pre.decode()
-      : new Promise((ok, no) => { _pre.onload = ok; _pre.onerror = no; });
-    _ready.then(() => {
-      if (_heroBg._heroSeq !== _seq) return;
-      _heroBg.style.backgroundImage = `url('${_newHeroSrc}')`;
-      requestAnimationFrame(() => {
-        if (_heroBg._heroSeq !== _seq) return;
-        _heroBg.classList.add('hero-loaded');
-      });
-    }).catch(() => {});
-  }
-
   // Update page title and URL so each card has a bookmarkable address
   document.title = `${card.n}${card.s ? ' · ' + card.s : ''} — Pokémon Price Predictor`;
   try { history.replaceState({ cardId: id }, '', '#' + id); } catch(e) {}
@@ -4242,7 +4010,6 @@ function selectCard(id) {
   try { renderPriceHistory(card); } catch {}
   updateRipOrBuy(card, pullCost);
   updateSignal(card, pullCost, des.total);
-  updateWishlistButton();
   updateCompareButton();
   _loadMapQ(); _syncMappingBtnState();
   renderCounterpartFlag(card);
@@ -4296,19 +4063,13 @@ function selectCard(id) {
     if (typeof _predictTabActivate === 'function') _predictTabActivate();
   }
 
-  if (window.innerWidth < 820) {
-    section.scrollIntoView({ behavior: 'instant', block: 'start' });
-    // After the scroll settles, check if pp-maxbuy is behind the fixed nav pill.
-    // This happens in PWA mode on iPhone where the top bar eats ~100px of viewport,
-    // causing the pack cost section to land directly behind the nav.
-    setTimeout(() => {
-      const ppMaxbuy = document.getElementById('ppMaxbuy');
-      const navEl    = document.querySelector('.page-nav');
-      if (!ppMaxbuy || !navEl) return;
-      const gap = ppMaxbuy.getBoundingClientRect().bottom - navEl.getBoundingClientRect().top;
-      if (gap > 0) window.scrollBy({ top: gap + 16, behavior: 'smooth' });
-    }, 450);
-  }
+  // renderHoldStrategy draws these when it has prices to work with; without
+  // any, the block still has to describe this card rather than the last one.
+  try { renderCardDecision(card); } catch (e) { console.error(e); }
+  // A card watched in a particular print opens on that print.
+  const _wp = wlEntry(card.i)?.print;
+  if (_wp && _wp !== 'unlimited') { try { applyPrintVariant(_wp, card); } catch {} }
+  window.scrollTo(0, 0);
 }
 
 
@@ -4498,6 +4259,7 @@ function updateSignal(card, pullCost, desirability) {
   // than let the two read as a contradiction, keep the Buy and say which kind
   // of buy it is. 'none' means the strategy ran and nothing cleared the bar;
   // null means it hasn't run yet, which is not the same thing.
+  _lastSignal = { id: card.i, signal, text: signalSentence(signal, reasons, owned) };
   let collectorCaveat = '';
   if (!owned && _holdWinnerKey === 'none' && (signal === 'BUY' || signal === 'STRONG BUY')) {
     collectorCaveat = ' Collection buy, not an investment — no grade clears the 5-year opportunity-cost bar, so buy it because you want it.';
@@ -5068,13 +4830,6 @@ function renderCardPageHead(card) {
   host.style.display = '';
 
   const setName = card.s || (typeof setsData !== 'undefined' && setsData?.[card.sc]?.name) || '';
-  const crumbs = document.getElementById('cdCrumbs');
-  if (crumbs) {
-    crumbs.innerHTML =
-      `<button type="button" data-crumb="home">Pokémon</button><span>›</span>` +
-      (setName ? `<button type="button" data-crumb="set">${esc(setName)}</button><span>›</span>` : '') +
-      `<button type="button" class="is-current" disabled>${esc(card.n || '')}</button>`;
-  }
   const nameEl = document.getElementById('cdPhName');
   if (nameEl) nameEl.textContent = card.n || '';
   const setEl = document.getElementById('cdPhSet');
@@ -5096,17 +4851,10 @@ function renderCardPageHead(card) {
   if (deltaEl) {
     // 30-day move from Collectr's own trend when it has one; it is the only
     // dated series on hand, and quoting a move without a window is meaningless.
-    let pct = null;
-    try {
-      const d = getCollectrData(card.i);
-      const print = collectrPrintFor(d, _activePrintVariant || 'unlimited');
-      const tr = d && d.trend && print ? d.trend[print] : null;
-      const raw = tr && (tr.raw || tr.ungraded || tr['30d'] || tr.d30);
-      if (raw && isFinite(raw.pct)) pct = raw.pct;
-    } catch {}
+    const pct = cardMove30(card, _activePrintVariant || 'unlimited', 'raw');
     if (pct == null) { deltaEl.textContent = ''; deltaEl.className = 'cd-ph-delta'; }
     else {
-      deltaEl.textContent = `${pct >= 0 ? '+' : ''}${pct}% over 30d`;
+      deltaEl.textContent = `${_signPct(pct)} in 30 days`;
       deltaEl.className = 'cd-ph-delta ' + (pct > 0.5 ? 'is-up' : pct < -0.5 ? 'is-down' : 'is-flat');
     }
   }
@@ -5666,7 +5414,7 @@ function updateDealCheck(modelPriceUSD) {
         try { renderHoldOverridePanel(selectedCard); } catch {}
         try { renderHoldStrategy(selectedCard); } catch {}
         saveBtn.textContent = 'Saved';
-        setTimeout(() => { saveBtn.textContent = 'Save to Hold Strategy'; }, 1800);
+        setTimeout(() => { saveBtn.textContent = 'Use as this grade\'s price'; }, 1800);
       };
     } else {
       saveBtn.style.display = 'none';
@@ -6699,13 +6447,13 @@ function renderAceGradingSection() {
       bundleEl.style.display = '';
       bundleEl.innerHTML =
         `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>` +
-        `<span><strong>Bundle opportunity:</strong> ${bundlePicks.length} other card${bundlePicks.length > 1 ? 's' : ''} in your collection ${bundlePicks.length > 1 ? 'are' : 'is'} also worth ACE grading — ` +
+        `<span><strong>Bundle opportunity:</strong> ${bundlePicks.length} other card${bundlePicks.length > 1 ? 's' : ''} on your watchlist ${bundlePicks.length > 1 ? 'are' : 'is'} also worth ACE grading — ` +
         `send all ${total} together to reduce shipping to <strong>~£${perCard}/card</strong>: ${names}</span>`;
     } else {
       bundleEl.style.display = '';
       bundleEl.innerHTML =
         `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>` +
-        `<span>No other cards in your collection currently pass the ACE profit bar — send this alone or wait to batch with future picks to share the £${ACE_FEE_SHIPPING_GBP.toFixed(2)} shipping.</span>`;
+        `<span>No other cards on your watchlist currently pass the ACE profit bar — send this alone or wait to batch with future picks to share the £${ACE_FEE_SHIPPING_GBP.toFixed(2)} shipping.</span>`;
     }
   } else if (bundleEl) {
     bundleEl.style.display = 'none';
@@ -6744,402 +6492,849 @@ function getMarketMomentum() {
 
 
 // ---- Layout drag-resize ----
-// Touch screens have no hover and no precise drag, so affordances built on
-// either are worse than useless there — they fire by accident and give no way
-// back. Checked rather than assumed from width: an iPad is wide and still touch.
-function _isCoarsePointer() {
-  return window.matchMedia('(pointer: coarse)').matches || !window.matchMedia('(hover: hover)').matches;
-}
-
-const LAYOUT_KEY      = 'pkm-layout-v1';       // device-local, NOT in SYNC_KEYS
-const DUPE_DISMISS_KEY = 'pkm-dupe-dismissed-v1'; // dismissed duplicate/counterpart pairs
-
-function initLayoutResizer() {
-  const main = document.querySelector('.main');
-  const colResizer = document.getElementById('colResizer');
-  if (!main) return;
-  const isDesktop = window.innerWidth >= 1024;
-
-  // ── Restore or auto-fit ──────────────────────────────────────────────
-  const saved = (() => { try { return JSON.parse(localStorage.getItem(LAYOUT_KEY) || 'null'); } catch { return null; } })();
-
-  if (saved) {
-    // Column split is intentionally NOT restored — it resets to 50/50 (CSS default)
-    // on every load so a narrow column saved on one device/session never breaks
-    // the layout on another. Users can still drag-to-resize within a session.
-    if (saved.tiles) {
-      Object.entries(saved.tiles).forEach(([key, h]) => {
-        const el = document.getElementById(key) || document.querySelector(`[data-layout-id="${key}"]`);
-        if (!el) return;
-        if (h.startsWith('clamp:')) {
-          // A clamp hides everything past the chosen height. On a touch screen
-          // it is set by accident far more often than on purpose — the drag
-          // handle is a strip along the bottom edge of every card, right where
-          // a scroll starts — and the result looks like the card simply has no
-          // content below the fold. Never restore one there.
-          if (_isCoarsePointer()) return;
-          el.style.maxHeight = h.slice(6);
-          el.style.overflow = 'hidden';
-          el.classList.add('is-clamped');
-        } else {
-          el.style.minHeight = h;
-        }
-      });
-    }
-  }
-  // Auto-label sections without IDs
-  let auto = 0;
-  document.querySelectorAll('.inputs-column > .card, .output-column > .card').forEach(c => {
-    if (!c.id && !c.dataset.layoutId) c.dataset.layoutId = `lt${auto++}`;
-  });
-
-  // ── Column resizer (desktop only) ────────────────────────────────────
-  function applyColSplit(pct, save = true) {
-    const clamped = Math.min(0.78, Math.max(0.22, pct));
-    const l = clamped * 2, r = (1 - clamped) * 2;
-    main.style.gridTemplateColumns = `minmax(0, ${l}fr) 20px minmax(0, ${r}fr)`;
-    // Position the resizer bar at the visual boundary between columns
-    requestAnimationFrame(() => {
-      const inCol = document.querySelector('.inputs-column');
-      if (!inCol) return;
-      const mRect = main.getBoundingClientRect();
-      const cRect = inCol.getBoundingClientRect();
-      const xPos = (cRect.right - mRect.left) + (cRect.right < mRect.right ? 10 : 0);
-      colResizer.style.left = xPos + 'px';
-    });
-    if (save) saveLayout();
-  }
-
-  // Position handle on init / window resize
-  function positionColResizer() {
-    if (!colResizer) return;
-    const inCol = document.querySelector('.inputs-column');
-    if (!inCol) return;
-    const mRect = main.getBoundingClientRect();
-    const cRect = inCol.getBoundingClientRect();
-    colResizer.style.left = (cRect.right - mRect.left + 10) + 'px';
-  }
-  if (isDesktop && colResizer) {
-    requestAnimationFrame(positionColResizer);
-    window.addEventListener('resize', positionColResizer, { passive: true });
-  }
-
-  let colDragStartX = 0, colDragStartPct = 0.5;
-
-  function getColPct() {
-    const cols = getComputedStyle(main).gridTemplateColumns.split(' ');
-    const leftW = parseFloat(cols[0]) || 0;
-    const rightW = parseFloat(cols[2]) || 0;
-    return (leftW + rightW) > 0 ? leftW / (leftW + rightW) : 0.5;
-  }
-
-  if (colResizer) colResizer.addEventListener('mousedown', e => {
-    e.preventDefault();
-    colDragStartX = e.clientX;
-    colDragStartPct = getColPct();
-    const mainW = main.getBoundingClientRect().width; // cache once per drag
-    colResizer.classList.add('is-dragging');
-    document.body.classList.add('layout-resizing');
-    const onMove = (e) => {
-      const dx = e.clientX - colDragStartX;
-      applyColSplit(colDragStartPct + dx / mainW);
-    };
-    const onUp = () => {
-      colResizer.classList.remove('is-dragging');
-      document.body.classList.remove('layout-resizing');
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-      saveLayout();
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
-  });
-
-  // Touch support for column resizer
-  if (colResizer) colResizer.addEventListener('touchstart', e => {
-    e.preventDefault();
-    colDragStartX = e.touches[0].clientX;
-    colDragStartPct = getColPct();
-    const mainW = main.getBoundingClientRect().width; // cache once per drag
-    colResizer.classList.add('is-dragging');
-    document.body.classList.add('layout-resizing');
-    const onMove = (e) => {
-      const dx = e.touches[0].clientX - colDragStartX;
-      applyColSplit(colDragStartPct + dx / mainW);
-    };
-    const onEnd = () => {
-      colResizer.classList.remove('is-dragging');
-      document.body.classList.remove('layout-resizing');
-      document.removeEventListener('touchmove', onMove);
-      document.removeEventListener('touchend', onEnd);
-      saveLayout();
-    };
-    document.addEventListener('touchmove', onMove, { passive: false });
-    document.addEventListener('touchend', onEnd);
-  }, { passive: false });
-
-  // Double-click col-resizer: reset to 50/50
-  if (isDesktop && colResizer) colResizer.addEventListener('dblclick', () => {
-    main.style.gridTemplateColumns = '';
-    saveLayout();
-    requestAnimationFrame(positionColResizer);
-  });
-
-  // ── Tile resizers (all screen sizes) ─────────────────────────────────
-  function resetTileClamp(card) {
-    card.style.maxHeight = '';
-    card.style.overflow = '';
-    card.style.minHeight = '';
-    card.classList.remove('is-clamped');
-  }
-
-  function updateShowMore(card) {
-    const btn = card._showMoreBtn;
-    if (!btn) return;
-    const isClipped = card.classList.contains('is-clamped') && card.scrollHeight > card.clientHeight + 4;
-    btn.style.display = isClipped ? '' : 'none';
-  }
-
-  function addTileHandles() {
-    // Drag-to-resize is a mouse affordance. On touch the handle is a 20px strip
-    // across the bottom of every card and a scroll that begins there resizes
-    // the card instead, silently hiding the rest of its content.
-    if (_isCoarsePointer()) return;
-    document.querySelectorAll('.inputs-column > .card, .output-column > .card').forEach(card => {
-      if (card.querySelector('.tile-resizer')) return; // already added
-
-      // Show-more button sits after the card as a flex sibling
-      if (!card._showMoreBtn) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'tile-show-more';
-        btn.textContent = '↓ Show more';
-        btn.style.display = 'none';
-        card.insertAdjacentElement('afterend', btn);
-        card._showMoreBtn = btn;
-        btn.addEventListener('click', () => {
-          resetTileClamp(card);
-          updateShowMore(card);
-          saveLayout();
-        });
-      }
-      // Check initial clamped state (restored from saved layout)
-      requestAnimationFrame(() => updateShowMore(card));
-
-      const handle = document.createElement('div');
-      handle.className = 'tile-resizer';
-      handle.title = 'Drag to resize · Double-click to reset';
-      card.appendChild(handle);
-
-      let startY = 0, startH = 0, naturalH = 0;
-
-      function startDrag(clientY) {
-        startY = clientY;
-        startH = card.getBoundingClientRect().height;
-        // Measure natural (unclamped) content height
-        const prevMax = card.style.maxHeight, prevOv = card.style.overflow;
-        card.style.maxHeight = 'none'; card.style.overflow = 'visible';
-        naturalH = card.scrollHeight;
-        card.style.maxHeight = prevMax; card.style.overflow = prevOv;
-        handle.classList.add('is-dragging');
-        document.body.classList.add('layout-resizing', 'tile-resizing');
-      }
-      function onMove(clientY) {
-        const newH = Math.max(60, startH + (clientY - startY));
-        if (newH < naturalH - 8) {
-          card.style.maxHeight = newH + 'px';
-          card.style.minHeight = '';
-          card.style.overflow = 'hidden';
-          card.classList.add('is-clamped');
-        } else {
-          card.style.minHeight = newH + 'px';
-          card.style.maxHeight = '';
-          card.style.overflow = '';
-          card.classList.remove('is-clamped');
-        }
-      }
-      function endDrag() {
-        handle.classList.remove('is-dragging');
-        document.body.classList.remove('layout-resizing', 'tile-resizing');
-        updateShowMore(card);
-        saveLayout();
-      }
-
-      handle.addEventListener('mousedown', e => {
-        e.preventDefault();
-        startDrag(e.clientY);
-        const onMoveDoc = e => onMove(e.clientY);
-        const onUp = () => { endDrag(); document.removeEventListener('mousemove', onMoveDoc); document.removeEventListener('mouseup', onUp); };
-        document.addEventListener('mousemove', onMoveDoc);
-        document.addEventListener('mouseup', onUp);
-      });
-      handle.addEventListener('touchstart', e => {
-        e.preventDefault();
-        startDrag(e.touches[0].clientY);
-        const onMoveDoc = e => onMove(e.touches[0].clientY);
-        const onEnd = () => { endDrag(); document.removeEventListener('touchmove', onMoveDoc); document.removeEventListener('touchend', onEnd); };
-        document.addEventListener('touchmove', onMoveDoc, { passive: false });
-        document.addEventListener('touchend', onEnd);
-      }, { passive: false });
-      handle.addEventListener('dblclick', () => {
-        resetTileClamp(card);
-        updateShowMore(card);
-        saveLayout();
-      });
-    });
-  }
-  addTileHandles();
-
-  // Re-run when new sections become visible (e.g. card selection shows selectedCardSection)
-  const tileObserver = new MutationObserver(mutations => {
-    for (const m of mutations) {
-      if (m.type === 'attributes' && m.attributeName === 'style') addTileHandles();
-    }
-  });
-  document.querySelectorAll('.inputs-column > .card, .output-column > .card').forEach(c => {
-    tileObserver.observe(c, { attributes: true, attributeFilter: ['style'] });
-  });
-
-  // ── Save / restore helpers ───────────────────────────────────────────
-  function saveLayout() {
-    const tiles = {};
-    document.querySelectorAll('.inputs-column > .card, .output-column > .card').forEach(c => {
-      const key = c.id || c.dataset.layoutId;
-      if (!key) return;
-      if (c.style.maxHeight) tiles[key] = `clamp:${c.style.maxHeight}`;
-      else if (c.style.minHeight) tiles[key] = c.style.minHeight;
-    });
-    try { localStorage.setItem(LAYOUT_KEY, JSON.stringify({ tiles })); } catch {}
-  }
-
-  // Expose applyColSplit so re-renders can call positionColResizer
-  window._layoutResizer = { reposition: positionColResizer };
-}
 
 
 // =============================================================
 // Wishlist (cards you want to buy at a target price)
 // =============================================================
-let wishlist = JSON.parse(localStorage.getItem('pkm-wishlist') || '[]');
+// =============================================================
+// Watchlist — one list of cards to buy, each with the price that triggers it
+// =============================================================
+// Two stores used to answer the same question: the wishlist (cards with a
+// target price) and the watchlist (cards with a signal snapshot). `wishlist`
+// is now the list. `watchlist` is kept in step behind it because the worker's
+// MCP tools and the eBay deal poll read it.
+//
+// An entry names the grade it is tracking. The target used to be set from the
+// raw price and then compared against whichever slab fitted the budget, so a
+// card could read "BUY NOW" on two prices that had nothing to do with each
+// other. `grade` ('raw' | 'psa1'…'psa10') and `print` are what the target is
+// measured against; entries without them are raw and Unlimited.
+let wishlist = [];
+try { wishlist = JSON.parse(localStorage.getItem('pkm-wishlist') || '[]') || []; } catch { wishlist = []; }
 
+const WL_DEFAULT_OFF  = 0.85;  // new targets start 15% under today's price
+const WL_NEAR         = 0.10;  // within 10% of the target counts as close
+const WL_FALLING_PCT  = -8;    // same line the pullback list draws for "still falling"
+let _wlEditing = false;
+let _cvGrade = null;           // grade picked in the card page's ladder
+let _lastSignal = null;        // { id, signal, text } from updateSignal
+let _ideasTab = 'best';
+let _recoWaiters = [];
 
-function _soGemBadge(card) {
-  const _gm = cardGemRate(card);
-  const measured = _gm != null;
-  const g = measured ? _gm : DEFAULT_GEM_RATE;
-  const pct = (g * 100).toFixed(0);
-  const color = g >= 0.30 ? '#34d399' : g >= 0.15 ? '#fbbf24' : '#fb923c';
-  const bg    = g >= 0.30 ? 'rgba(52,211,153,0.12)' : g >= 0.15 ? 'rgba(251,191,36,0.12)' : 'rgba(251,146,60,0.12)';
-  const title = `PSA 10 gem rate${measured ? '' : ' (estimated default)'}`;
-  return `<span class="so-gem-badge" style="background:${bg};color:${color}" title="${title}">${pct}% gem${measured ? '' : '*'}</span>`;
-}
+const gradeLabel = k => k === 'raw' ? 'Raw' : k === 'gamble' ? 'Raw, then grade' : k === 'ace' ? 'ACE slab'
+  : /^psa\d+$/.test(k || '') ? 'PSA ' + k.slice(3) : (k || '');
+const _isPlainGrade = k => k === 'raw' || /^psa\d+$/.test(k || '');
+const VERDICT = {
+  'STRONG BUY': { label: 'Strong buy', cls: 'is-buy' },
+  'BUY':        { label: 'Buy',        cls: 'is-buy' },
+  'HOLD':       { label: 'Wait',       cls: 'is-wait' },
+  'SELL':       { label: 'Avoid',      cls: 'is-avoid' },
+};
+const _signPct = n => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(Math.round(n))}%`;
+const _pageShown = id => { const el = document.getElementById(id); return !!el && el.style.display !== 'none'; };
+const _ICON_EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const _ICON_X = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 
-function _buildStandoutKeyInsight(item, stratKey, gradeLabel) {
-  const { card, todayGBP, yr5GBP, roi, risk } = item;
-  const yr = new Date().getFullYear() + 5;
-  if (roi >= 100) return `Exceptional outlook — model projects +${Math.round(roi)}% to ${fmtGBPDirect(yr5GBP)} by ${yr}.`;
-  if (roi >= 60)  return `Strong ${gradeLabel} hold — +${Math.round(roi)}% to ${fmtGBPDirect(yr5GBP)} by ${yr}.`;
-  if (roi >= 30)  return `Solid projection: +${Math.round(roi)}% to ${fmtGBPDirect(yr5GBP)} by ${yr}.`;
-  return `Model projects +${Math.round(roi)}% to ${fmtGBPDirect(yr5GBP)} by ${yr}.`;
-}
-
-function _buildVintageInsight(item) {
-  const { strat, yr5GBP, roi } = item;
-  const yr = new Date().getFullYear() + 5;
-  const gradeStr = strat.key === 'raw' ? 'Raw' : strat.label.replace('Buy ', '');
-  if (roi >= 100) return `Exceptional vintage find — ${gradeStr} entry. Model projects +${Math.round(roi)}% to ${fmtGBPDirect(yr5GBP)} by ${yr}.`;
-  if (roi >= 60)  return `Strong vintage hold — ${gradeStr} is the best risk-adjusted entry at +${Math.round(roi)}% to ${fmtGBPDirect(yr5GBP)} by ${yr}.`;
-  return `${gradeStr} offers best entry — model projects +${Math.round(roi)}% to ${fmtGBPDirect(yr5GBP)} by ${yr}.`;
-}
-
-
-function _buildMassGradeInsight(item) {
-  const { rawGBP, psa10GBP, multiplier, copiesNeeded, evProfitGBP, effectiveGemRate } = item;
-  const gemPct = (effectiveGemRate * 100).toFixed(0);
-  if (evProfitGBP >= 150) return `Compelling mass-grade target — ${copiesNeeded} copies at ${fmtGBPDirect(rawGBP)} gives a ${multiplier.toFixed(1)}× premium. Expected profit ~${fmtGBPDirect(evProfitGBP)} per PSA 10 after all costs.`;
-  if (evProfitGBP >= 50)  return `Solid volume play — ~${copiesNeeded} submissions per PSA 10 at ${gemPct}% gem rate. Net after costs and subgem recovery: ~${fmtGBPDirect(evProfitGBP)}.`;
-  if (evProfitGBP > 0)    return `Thin but positive EV — ${multiplier.toFixed(1)}× multiple and ~${copiesNeeded} copies needed per PSA 10 at ${gemPct}% gem rate. Scout for under-market raws to improve margin.`;
-  return `Tight EV at current raw prices — ${multiplier.toFixed(1)}× grading premium but ${copiesNeeded} copies needed at ${gemPct}% gem rate. Only viable if raw can be sourced below ${fmtGBPDirect(rawGBP)}.`;
-}
-
-function _buildSpikeWatchInsight(item) {
-  const { card, rawGBP, psa10GBP, multiplier, charTier, charDisplayName } = item;
-  if (charTier === 'S') {
-    if (psa10GBP > 0 && multiplier >= 8) {
-      return `${charDisplayName} is one of the most collected Pokémon — and the graded market proves it. At ${fmtGBPDirect(rawGBP)} raw with a ${multiplier.toFixed(0)}× PSA 10 premium, this sits in the zone where collector attention hasn't fully reached raw pricing yet.`;
-    }
-    if (psa10GBP > 0) {
-      return `S-tier character with a ${multiplier.toFixed(1)}× PSA 10 premium in a vintage WOTC print. ${charDisplayName} collector demand is consistent and growing — ${fmtGBPDirect(rawGBP)} raw is still accessible before the gap narrows.`;
-    }
-    return `${charDisplayName} is one of the most enduringly popular Pokémon. Vintage WOTC holos of S-tier characters routinely spike when collector attention rotates — ${fmtGBPDirect(rawGBP)} raw is a low-friction entry before that happens. Hit Refresh to see live PSA 10 premium.`;
+// What one grade of one print costs today, in GBP. `est` marks a figure that
+// comes from the ratio table rather than a sale: it can be shown, never acted on.
+function gradePriceGBP(card, grade, print) {
+  if (!card) return { gbp: 0, est: false };
+  const fx = usdToGbp(1);
+  if (print && print !== 'unlimited') {
+    const hit = collectrPricesFor(getCollectrData(card.i), print);
+    const usd = (hit && hit.prices && hit.prices[grade]) || 0;
+    if (!(usd > 0)) return { gbp: 0, est: false };
+    return { gbp: usd * fx + (grade === 'raw' ? 0 : estimateUkSlabShipping(usd * fx)), est: false };
   }
-  if (charTier === 'A') {
-    if (psa10GBP > 0 && multiplier >= 8) {
-      return `${charDisplayName} has a passionate collector fanbase, and the ${multiplier.toFixed(0)}× PSA 10 premium confirms it. The gap between raw at ${fmtGBPDirect(rawGBP)} and graded copies makes this an asymmetric vintage hold.`;
-    }
-    if (psa10GBP > 0) {
-      return `A-tier cult following with a ${multiplier.toFixed(1)}× PSA 10 premium — ${charDisplayName} holos in WOTC tend to spike when the character has a moment. At ${fmtGBPDirect(rawGBP)} raw, there's room to run before that catalyst arrives.`;
-    }
-    return `${charDisplayName} has an engaged collector fanbase. WOTC-era holos of cult Pokémon often see sharp price moves — at ${fmtGBPDirect(rawGBP)} raw there's genuine upside if attention arrives. Refresh for live PSA 10 data.`;
-  }
-  return `Vintage WOTC holo with dedicated collector demand at ${fmtGBPDirect(rawGBP)} raw. Limited original print run and strong character recognition make this a spike candidate. Refresh prices to see graded premium.`;
+  if (grade === 'raw') return { gbp: usdToGbp(getCurrentPrice(card) || 0), est: false };
+  const hc = _getHoldCoreCached(card);
+  const s = hc && hc.ok && hc.strategies.find(x => x.key === grade);
+  return s && s.today > 0 ? { gbp: s.today * fx, est: !!s.estimated } : { gbp: 0, est: false };
 }
+
+// The 30-day move for the grade being tracked. Collectr dates raw and PSA 10
+// only, so the rungs between them follow PSA 10 when it has a reading.
+function cardMove30(card, print, grade) {
+  if (!card) return null;
+  try {
+    const d = getCollectrData(card.i);
+    const name = collectrPrintFor(d, print || 'unlimited');
+    const t = d && d.trend && name ? d.trend[name] : null;
+    if (!t) return null;
+    const pick = grade && grade !== 'raw' ? (t.psa10_30d || t.raw_30d) : t.raw_30d;
+    return pick && isFinite(pick.pct) ? pick.pct : null;
+  } catch { return null; }
+}
+
+function wlEntry(id) { return wishlist.find(w => w.id === id) || null; }
+
+function saveWishlist() {
+  localStorage.setItem('pkm-wishlist', JSON.stringify(wishlist));
+}
+
+// Pence are noise on a £1,000 card and signal on a £4 one.
+function fmtShort(gbp) {
+  if (!(gbp >= 100) || _displayCurrency === 'JPY') return fmtGBPDirect(gbp);
+  return (_CURRENCY_SYMS[_displayCurrency] || '') + Math.round(gbp * (_currencyRates[_displayCurrency] ?? 1)).toLocaleString('en-GB');
+}
+
+// How many list rows still fit on this screen once `used` px are spoken for.
+// Worked out from the window, not measured, so it never forces a layout.
+function _fitRows(used, min) {
+  const wide = window.innerWidth >= 821 || !!document.documentElement.dataset.navRail;
+  const bar = wide ? 24 : 56 + 21 + 10;
+  return Math.max(min, Math.floor((window.innerHeight - bar - used) / 52));
+}
+const _isOpenWidth = () => window.innerWidth >= 600;
+let _wlShowAll = false, _ideasShowAll = false, _ladderAll = false;
+
+function _signalFor(card) {
+  let pull = 7.65;
+  try {
+    const r = setsData && setsData[card.sc] && setsData[card.sc].rarities?.[card.rc];
+    if (r && r.pullRate > 0) pull = (Math.round(1 / r.pullRate) * r.count) / 100;
+  } catch {}
+  try { return computeSignal(card, pull, autoFillDesirability(card, pull).total); } catch { return null; }
+}
+
+function _watchSnapshot(card) {
+  const sig = _signalFor(card);
+  const now = new Date().toISOString();
+  return {
+    id: card.i, name: card.n, set: card.s, lang: card.lang || 'EN', img: getCardImg(card),
+    addedAt: now, addedSignal: sig?.signal || 'HOLD', addedScore: sig?.score || 0,
+    addedPriceUSD: getCurrentPrice(card), lastNotifiedSignal: sig?.signal || 'HOLD', lastNotifiedAt: now,
+  };
+}
+
+// Bring the two stores together: anything only in one is added to the other.
+// Runs at startup and after a sync pull, since another device may still be
+// writing the old shape. Writes only when something was actually missing.
+function _wlUnify() {
+  const inWish = new Set(wishlist.map(w => w.id)), inWatch = new Set(watchlist.map(w => w.id));
+  let a = 0, b = 0;
+  for (const w of watchlist) {
+    if (!w || !w.id || inWish.has(w.id)) continue;
+    const gbp = usdToGbp(w.addedPriceUSD || 0);
+    wishlist.push({ id: w.id, name: w.name, set: w.set, lang: w.lang || 'EN', img: w.img,
+      addedDate: w.addedAt || new Date().toISOString(), addedPriceGBP: gbp,
+      targetGBP: +(gbp * WL_DEFAULT_OFF).toFixed(2), grade: 'raw' });
+    a++;
+  }
+  for (const w of wishlist) {
+    if (!w || !w.id || inWatch.has(w.id)) continue;
+    const card = getCardById(w.id);
+    if (!card) continue;
+    watchlist.push(_watchSnapshot(card));
+    b++;
+  }
+  if (!a && !b) return;
+  // Filling a gap is not an edit. Stamped as one, it would beat a newer list
+  // waiting on the server and undo whatever was changed on the other device.
+  const ts = _getSyncKeyTs();
+  if (a) { saveWishlist();  _setSyncKeyTs('pkm-wishlist', ts['pkm-wishlist'] || 0); }
+  if (b) { saveWatchlist(); _setSyncKeyTs(WATCHLIST_KEY, ts[WATCHLIST_KEY] || 0); }
+}
+
+// Re-read both stores after a sync pull wrote them underneath us.
+function reloadWatchlist() {
+  try { wishlist = JSON.parse(localStorage.getItem('pkm-wishlist') || '[]') || []; } catch { wishlist = []; }
+  try { watchlist = JSON.parse(localStorage.getItem(WATCHLIST_KEY) || '[]') || []; } catch { watchlist = []; }
+  if (cardData) _wlUnify();
+}
+
+// The grade worth tracking by default: what the model would buy, inside your
+// budget, provided somebody has actually sold one at that grade.
+function _defaultWatchGrade(card) {
+  const rec = cardRecommendedBuy(card, usdToGbp(1));
+  if (!rec || !_isPlainGrade(rec.key)) return 'raw';
+  const p = gradePriceGBP(card, rec.key);
+  return p.gbp > 0 && !p.est ? rec.key : 'raw';
+}
+
+function addToWatchlist(card, { grade, print, target } = {}) {
+  if (!card) return null;
+  let w = wlEntry(card.i);
+  if (!w) {
+    const g = grade || _defaultWatchGrade(card);
+    const now = gradePriceGBP(card, g, print).gbp;
+    w = { id: card.i, name: card.n, set: card.s, lang: card.lang || 'EN', img: getCardImg(card),
+      addedDate: new Date().toISOString(), addedPriceGBP: +now.toFixed(2),
+      targetGBP: target > 0 ? +target.toFixed(2) : +(now * WL_DEFAULT_OFF).toFixed(now >= 100 ? 0 : 2), grade: g };
+    if (print && print !== 'unlimited') w.print = print;
+    wishlist.push(w);
+    saveWishlist();
+  }
+  if (!watchlist.some(x => x.id === card.i)) { watchlist.push(_watchSnapshot(card)); saveWatchlist(); }
+  _watchChanged();
+  return w;
+}
+
+function removeFromWatchlist(id) {
+  wishlist = wishlist.filter(w => w.id !== id);
+  watchlist = watchlist.filter(w => w.id !== id);
+  if (dismissedAlerts[id]) { delete dismissedAlerts[id]; saveDismissed(); }
+  saveWishlist(); saveWatchlist();
+  _watchChanged();
+}
+
+function toggleWatch(id) {
+  const card = id ? getCardById(id) : selectedCard;
+  if (!card) return false;
+  if (wlEntry(card.i)) { removeFromWatchlist(card.i); return false; }
+  const onPage = selectedCard && selectedCard.i === card.i;
+  addToWatchlist(card, onPage ? { grade: _cvGrade || undefined, print: _activePrintVariant } : {});
+  return true;
+}
+// Names the AI chat and inline handlers call.
+function toggleCardInWishlist(id) { return toggleWatch(id); }
+function toggleCardInWatchlist(id) { return toggleWatch(id); }
+
+function _watchChanged() {
+  updateWatchButton();
+  updateAlertsBadge();
+  if (_pageShown('pageHome')) renderWatchlistPage();
+  if (selectedCard && _pageShown('pagePredict')) { try { renderCardDecision(selectedCard); } catch {} }
+  document.querySelectorAll('[data-watch]').forEach(b => {
+    const on = !!wlEntry(b.dataset.watch);
+    b.classList.toggle('is-on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
+function updateWatchButton() {
+  const btn = $('addWishlistBtn');
+  if (!btn || !selectedCard) return;
+  const on = !!wlEntry(selectedCard.i);
+  btn.classList.toggle('is-on', on);
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  const lbl = $('watchBtnLabel');
+  if (lbl) lbl.textContent = on ? 'Watching' : 'Watch';
+}
+
+// The best live eBay listing being watched for a card, if one is worth buying.
+function _wlListingFor(card) {
+  let best = null;
+  for (const e of _ebayWatch) {
+    if (e.cardId !== card.i || !e.listing) continue;
+    const tl = _ebayTimeLeft(e.listing.end_time);
+    if (tl && tl.ended) continue;
+    let v = null;
+    try { v = ebayDealVerdict(card, e.listing); } catch {}
+    if (!v || v.unpriceable || (v.verdict !== 'strong' && v.verdict !== 'good')) continue;
+    if (!best || v.deltaPct < best.v.deltaPct) best = { e, v, tl };
+  }
+  return best;
+}
+
+// One watched card, read against its trigger. A price at the target only counts
+// as "buy now" when it is a real sale and has stopped falling — below the mark
+// in a falling market is the mark catching up, not a discount.
+function wlRead(w) {
+  const card = getCardById(w.id) || _synthCardFromCollections(w.id);
+  if (!card) return null;
+  const grade = w.grade || 'raw', print = w.print || 'unlimited';
+  const p = gradePriceGBP(card, grade, print);
+  const target = w.targetGBP > 0 ? w.targetGBP : 0;
+  const move = cardMove30(card, print, grade);
+  const falling = move != null && move <= WL_FALLING_PCT;
+  const gap = target > 0 && p.gbp > 0 ? p.gbp / target - 1 : null;
+  const listing = _wlListingFor(card);
+  let state = 'watch', why = '';
+  if (listing) {
+    state = 'buy';
+    why = `eBay ${fmtShort(listing.v.allInGbp)} all-in${listing.tl ? ' · ' + listing.tl.text : ''}`;
+  } else if (!(p.gbp > 0)) why = 'No price yet';
+  else if (!target) why = 'No target set';
+  else if (p.est) why = 'Estimate only';
+  else if (gap <= 0 && falling) { state = 'near'; why = 'At your price, still falling'; }
+  else if (gap <= 0) { state = 'buy'; why = gap > -0.005 ? 'At your price' : `${Math.round(-gap * 100)}% under your price`; }
+  else {
+    if (gap <= WL_NEAR) state = 'near';
+    why = `${Math.max(1, Math.round(gap * 100))}% above`;
+  }
+  const rec = cardRecommendedBuy(card, usdToGbp(1));
+  const recPrice = rec && _isPlainGrade(rec.key) ? gradePriceGBP(card, rec.key, print) : null;
+  const best = recPrice && recPrice.gbp > 0 && !recPrice.est ? { key: rec.key, gbp: recPrice.gbp, roi: rec.roi } : null;
+  return { w, card, grade, print, price: p.gbp, est: p.est, target, move, gap, state, why, best, listing };
+}
+
+function readWatchlist() {
+  const rows = wishlist.map(w => { try { return wlRead(w); } catch { return null; } }).filter(Boolean);
+  const order = r => r.gap == null ? 99 : r.gap;
+  rows.sort((a, b) => order(a) - order(b) || String(a.w.name).localeCompare(String(b.w.name)));
+  return rows;
+}
+
+function _thumb(card, fallback) {
+  const src = _hiresUrl(getCardImg(card) || fallback || '');
+  return src
+    ? `<img class="wl-img" src="${esc(src)}" alt="" loading="lazy" decoding="async" onerror="_onImgError(this)">`
+    : '<span class="wl-img"></span>';
+}
+const _langTag = card => card.lang && card.lang !== 'EN' ? `<span class="wl-lang">${esc(card.lang)}</span>` : '';
+const _printTag = print => print === '1sted' ? '1st Ed ' : print === 'shadowless' ? 'Shadowless ' : '';
+const _moveHtml = m => m == null ? '<span class="wl-none">—</span>'
+  : `<span class="${m > 0.5 ? 'is-up' : m < -0.5 ? 'is-down' : ''}">${_signPct(m)}</span>`;
+
+function _wlRowHtml(r) {
+  const { card, w } = r;
+  const setLine = [card.s || w.set, card.cn ? '#' + card.cn : ''].filter(Boolean).join(' ');
+  if (_wlEditing) {
+    const opts = ['raw', 'psa10', 'psa9', 'psa8', 'psa7', 'psa6', 'psa5', 'psa4', 'psa3', 'psa2', 'psa1']
+      .map(k => `<option value="${k}"${k === r.grade ? ' selected' : ''}>${gradeLabel(k)}</option>`).join('');
+    return `<div class="wl-row wl-row-edit" data-id="${esc(card.i)}">
+      ${_thumb(card, w.img)}
+      <div class="wl-main"><div class="wl-name">${esc(card.n)}${_langTag(card)}</div><div class="wl-sub"><span class="wl-why">Now ${r.price > 0 ? fmtShort(r.price) : '—'}</span></div></div>
+      <select class="wl-in" data-wl-grade aria-label="Grade to track for ${esc(card.n)}">${opts}</select>
+      <label class="wl-in wl-in-money">£<input type="number" min="0" step="1" inputmode="decimal" value="${r.target ? +r.target.toFixed(r.target >= 100 ? 0 : 2) : ''}" data-wl-target aria-label="Target price for ${esc(card.n)}"></label>
+      <button class="wl-x" type="button" data-wl-del aria-label="Remove ${esc(card.n)}">${_ICON_X}</button>
+    </div>`;
+  }
+  return `<div class="wl-row is-${r.state}" data-id="${esc(card.i)}" role="link" tabindex="0">
+    ${_thumb(card, w.img)}
+    <div class="wl-main">
+      <div class="wl-name">${esc(card.n)}${_langTag(card)}</div>
+      <div class="wl-sub"><span class="wl-grade">${_printTag(r.print)}${gradeLabel(r.grade)}</span><span class="wl-why">${esc(r.why)}</span><span class="wl-set if-open">${esc(setLine)}</span></div>
+    </div>
+    <div class="wl-col if-open wl-move">${_moveHtml(r.move)}</div>
+    <div class="wl-col if-open wl-best">${r.best ? `<b>${gradeLabel(r.best.key)}</b><span>${fmtShort(r.best.gbp)}</span>` : '<span class="wl-none">—</span>'}</div>
+    <div class="wl-col wl-now"><b>${r.price > 0 ? (r.est ? '~' : '') + fmtShort(r.price) : '—'}</b><span>${r.target ? 'target ' + fmtShort(r.target) : 'no target'}</span></div>
+  </div>`;
+}
+
+const _WL_SECTIONS = [
+  { state: 'buy',   title: 'Buy now' },
+  { state: 'near',  title: 'Getting close' },
+  { state: 'watch', title: 'Watching' },
+];
+
+function renderWatchlistPage() {
+  const body = $('wlBody');
+  if (!body || !cardData) return;
+  // A price landing mid-edit must not take the field away from under you.
+  const act = document.activeElement;
+  if (act && body.contains(act) && /^(INPUT|SELECT)$/.test(act.tagName)) return;
+  const rows = readWatchlist();
+  const editBtn = $('wlEditBtn');
+  if (!rows.length) _wlEditing = false;
+  if (editBtn) {
+    editBtn.style.display = rows.length ? '' : 'none';
+    editBtn.textContent = _wlEditing ? 'Done' : 'Edit';
+    editBtn.setAttribute('aria-pressed', _wlEditing ? 'true' : 'false');
+  }
+  if (!rows.length) {
+    body.innerHTML = `<div class="wl-empty">
+      <p>No cards yet. Search for one and tap Watch. It moves to Buy now when it reaches your price.</p>
+      <button class="pg-btn pg-btn-main" type="button" data-wl-search>Find a card</button></div>`;
+  } else {
+    const head = _wlEditing ? '' : `<div class="wl-cols if-open" aria-hidden="true"><span></span><span>30 days</span><span>Best buy</span><span>Now</span></div>`;
+    // Anything asking for a decision is always listed in full. The rest fills
+    // what is left of the screen and opens out on request.
+    const hot = rows.filter(r => r.state !== 'watch').length;
+    const secs = new Set(rows.map(r => r.state)).size;
+    const fit = _fitRows((_isOpenWidth() ? 80 : 58) + secs * 36 + hot * 52 + 40, 3);
+    body.innerHTML = _WL_SECTIONS.map(s => {
+      const list = rows.filter(r => r.state === s.state);
+      if (!list.length) return '';
+      const cut = s.state === 'watch' && !_wlEditing && !_wlShowAll && list.length > fit + 1;
+      return `<section class="wl-sec wl-sec-${s.state}"><h2 class="wl-h">${s.title} <span class="wl-n">${list.length}</span></h2>${(cut ? list.slice(0, fit) : list).map(_wlRowHtml).join('')}${
+        cut ? `<button class="more-btn" type="button" data-wl-all>Show all ${list.length}</button>` : ''}</section>`;
+    }).join('');
+    if (head) body.querySelector('.wl-h')?.insertAdjacentHTML('beforeend', head);
+  }
+  _renderWatchlistSummary(rows);
+  _renderWatchlistListings();
+  _renderWatchlistIdeas(rows);
+  updateAlertsBadge(rows);
+}
+
+// The market in one line, from the cards you are watching.
+function _renderWatchlistSummary(rows) {
+  const el = $('wlSummary'), at = $('wlUpdated');
+  if (at) {
+    let ts = 0;
+    for (const r of rows) { const c = getCachedPrice(r.card.i); if (c && c._ts > ts) ts = c._ts; }
+    at.textContent = ts ? 'Prices ' + (Date.now() - ts < 86400000
+      ? new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+      : new Date(ts).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' })) : '';
+  }
+  if (!el) return;
+  const moved = rows.filter(r => r.move != null);
+  if (moved.length < 2) { el.textContent = ''; return; }
+  const avg = moved.reduce((s, r) => s + r.move, 0) / moved.length;
+  const low = moved.reduce((a, b) => b.move < a.move ? b : a), high = moved.reduce((a, b) => b.move > a.move ? b : a);
+  const bits = [`Your cards ${Math.abs(avg) < 0.5 ? 'are flat' : `are ${avg > 0 ? 'up' : 'down'} ${Math.abs(avg).toFixed(0)}%`} over 30 days`];
+  if (low.move < -0.5) bits.push(`${low.card.n} fell most (${_signPct(low.move)})`);
+  else if (high.move > 0.5) bits.push(`${high.card.n} rose most (${_signPct(high.move)})`);
+  el.textContent = bits.join('. ') + '.';
+}
+
+// Watched listings across every card, soonest ending first, then the deals the
+// eBay poll has found for watched cards.
+function _renderWatchlistListings() {
+  const host = $('wlListings');
+  if (!host) return;
+  const live = _ebayWatch.map(e => ({ e, card: getCardById(e.cardId), tl: _ebayTimeLeft(e.listing?.end_time) }))
+    .filter(x => x.card && x.e.listing && !(x.tl && x.tl.ended))
+    .sort((a, b) => ((a.tl && a.tl.ms) || Infinity) - ((b.tl && b.tl.ms) || Infinity));
+  const deals = _dealHistory.filter(d => d && d.url && Date.now() - d.ts < 3 * 86400000).slice(0, 3);
+  if (!live.length && !deals.length) { host.style.display = 'none'; host.innerHTML = ''; return; }
+  host.style.display = '';
+  const row = (id, img, name, sub, price, note, url, cls) => `<div class="wl-row ${cls}" data-id="${esc(id)}" role="link" tabindex="0">
+      ${img}<div class="wl-main"><div class="wl-name">${esc(name)}</div><div class="wl-sub"><span class="wl-why">${esc(sub)}</span></div></div>
+      <div class="wl-col wl-now"><b>${price}</b><span>${note}</span></div>
+      ${url ? `<a class="wl-ext" href="${esc(url)}" target="_blank" rel="noopener noreferrer">eBay</a>` : ''}</div>`;
+  host.innerHTML = `<h2 class="wl-h">eBay listings <span class="wl-n">${live.length + deals.length}</span></h2>` +
+    live.map(({ e, card, tl }) => {
+      let v = null; try { v = ebayDealVerdict(card, e.listing); } catch {}
+      const ok = v && !v.unpriceable;
+      const m = ok ? (_EBW_VERDICT[v.verdict] || _EBW_VERDICT.fair) : null;
+      const sub = [ok ? `${gradeLabel(v.gradeKey)} · ${m.label}` : 'Not priced',
+        e.listing.is_auction ? `auction${tl ? ' · ' + tl.text : ''}` : ''].filter(Boolean).join(' · ');
+      const cap = ok ? (v.maxBidGbp > 0 ? 'max bid ' + fmtShort(v.maxBidGbp) : 'max ' + fmtShort(v.maxBuyGBP)) : '';
+      return row(card.i, _thumb(card), card.n, sub, ok ? fmtShort(v.allInGbp) : '—', cap, e.listing.url || e.url,
+        ok && (v.verdict === 'strong' || v.verdict === 'good') ? 'is-buy' : 'is-watch');
+    }).join('') +
+    deals.map(d => {
+      const card = getCardById(d.cardId);
+      return row(d.cardId, card ? _thumb(card) : '<span class="wl-img"></span>', d.cardName,
+        `Found ${_timeAgo(Date.now() - d.ts)}${d.spreadPct > 0 ? ` · ${d.spreadPct.toFixed(0)}% under fair` : ''}`,
+        d.priceGBP ? fmtShort(d.priceGBP) : '—', d.fairValueGBP ? 'fair ' + fmtShort(d.fairValueGBP) : '', d.url, 'is-near');
+    }).join('');
+}
+
+// Three ideas under the list. The catalogue scan behind them is the heaviest
+// thing the app does, so it only runs when they will actually be seen.
+function _renderWatchlistIdeas(rows) {
+  const host = $('wlIdeas');
+  if (!host) return;
+  host.classList.toggle('is-empty-list', !rows.length);
+  if (_wlEditing || (rows.length && !window.matchMedia('(min-width: 600px)').matches)) { host.style.display = 'none'; return; }
+  const secs = new Set(rows.map(r => r.state)).size;
+  const room = rows.length ? Math.min(3, _fitRows(116 + secs * 36 + rows.length * 52, 0)) : 3;
+  if (room < 2) { host.style.display = 'none'; return; }
+  withIdeas(all => {
+    if (!_pageShown('pageHome')) return;
+    const picks = _bestBuys(all).slice(0, room);
+    host.style.display = picks.length ? '' : 'none';
+    host.innerHTML = `<h2 class="wl-h">Ideas <button class="wl-link" type="button" data-wl-ideas>See all</button></h2>` + picks.map(r => _ideaRowHtml(r)).join('');
+  });
+}
+
+function renderHomeDashboard() { try { renderWatchlistPage(); } catch (e) { console.error(e); } }
+function renderWishlist() { if (_pageShown('pageHome')) renderHomeDashboard(); updateAlertsBadge(); }
+
+// Fetch fresh prices for the cards being watched, then redraw.
+async function refreshWatchlistPrices() {
+  const btn = $('homeRefreshAll');
+  if (!btn || btn.classList.contains('spinning')) return;
+  btn.classList.add('spinning'); btn.disabled = true;
+  const queue = wishlist.map(w => w.id);
+  const worker = async () => { while (queue.length) { try { await psRefreshOne(queue.shift()); } catch {} } };
+  try {
+    await Promise.race([
+      Promise.all([worker(), worker(), worker(), worker(),
+        ...[...new Set(_ebayWatch.map(e => e.cardId))].map(id => ebayWatchRefresh(id, { force: true }).catch(() => {}))]),
+      new Promise(r => setTimeout(r, 45000)),
+    ]);
+  } finally {
+    btn.classList.remove('spinning'); btn.disabled = false;
+    renderHomeDashboard();
+  }
+}
+
+function openCard(id, grade) {
+  if (!getCardById(id) && !_synthCardFromCollections(id)) return;
+  go('predict'); selectCard(id);
+  if (grade) _pickLadderGrade(grade);   // a PSA 9 list opens the card on PSA 9
+}
+
+// Rows across the app share one handler: open the card, or act on the control
+// that was tapped inside the row.
+function _rowClick(e) {
+  const watch = e.target.closest('[data-watch]');
+  if (watch) { e.preventDefault(); toggleWatch(watch.dataset.watch); return; }
+  const skip = e.target.closest('[data-skip]');
+  if (skip) {
+    const id = skip.dataset.skip;
+    _dismissReco(id);
+    // Drop it from the finished scan rather than running the scan again.
+    if (_recoCached) for (const k in _recoCached) if (Array.isArray(_recoCached[k])) _recoCached[k] = _recoCached[k].filter(x => x?.card?.i !== id);
+    if (_pageShown('pageIdeas')) renderIdeasPage(); else renderWatchlistPage();
+    return;
+  }
+  if (e.target.closest('a, input, select, label')) return;
+  const row = e.target.closest('.wl-row[data-id]');
+  if (row && !row.classList.contains('wl-row-edit')) openCard(row.dataset.id, row.dataset.grade);
+}
+
+function setupWishlist() {
+  setupBudgetPage();
+  $('addWishlistBtn')?.addEventListener('click', () => toggleWatch());
+  $('addAiAnalysisBtn')?.addEventListener('click', () => { if (selectedCard) _showCardAiOverlay(selectedCard); });
+  $('cardBackBtn')?.addEventListener('click', () => {
+    if (_prevPage && _prevPage !== 'predict') go(_prevPage); else closeCardView();
+  });
+  $('homeRefreshAll')?.addEventListener('click', refreshWatchlistPrices);
+  $('wlEditBtn')?.addEventListener('click', () => { document.activeElement?.blur?.(); _wlEditing = !_wlEditing; renderWatchlistPage(); });
+
+  for (const id of ['pageHome', 'pageIdeas', 'searchHome']) {
+    const el = $(id);
+    el?.addEventListener('click', _rowClick);
+    el?.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && e.target.matches?.('.wl-row')) { e.preventDefault(); openCard(e.target.dataset.id, e.target.dataset.grade); }
+    });
+  }
+  $('pageHome')?.addEventListener('click', e => {
+    if (e.target.closest('[data-wl-search]')) { go('predict'); $('searchInput')?.focus(); }
+    if (e.target.closest('[data-wl-ideas]')) go('ideas');
+    if (e.target.closest('[data-wl-all]')) { _wlShowAll = true; renderWatchlistPage(); }
+    const del = e.target.closest('[data-wl-del]');
+    if (del) removeFromWatchlist(del.closest('.wl-row').dataset.id);
+  });
+  $('wlBody')?.addEventListener('change', e => {
+    const row = e.target.closest('.wl-row'), w = row && wlEntry(row.dataset.id);
+    if (!w) return;
+    if (e.target.matches('[data-wl-target]')) {
+      w.targetGBP = Math.max(0, +parseFloat(e.target.value || '0').toFixed(2)) || 0;
+    } else if (e.target.matches('[data-wl-grade]')) {
+      setWatchGrade(w, e.target.value);
+      row.querySelector('[data-wl-target]').value = w.targetGBP || '';
+      const p = gradePriceGBP(getCardById(w.id), w.grade, w.print);
+      row.querySelector('.wl-why').textContent = 'Now ' + (p.gbp > 0 ? (p.est ? '~' : '') + fmtGBPDirect(p.gbp) : '—');
+    }
+    saveWishlist();
+    updateAlertsBadge();
+  });
+}
+
+// A target belongs to a grade, so changing one resets the other.
+function setWatchGrade(w, grade) {
+  w.grade = grade;
+  const now = gradePriceGBP(getCardById(w.id), grade, w.print).gbp;
+  w.targetGBP = now > 0 ? +(now * WL_DEFAULT_OFF).toFixed(2) : 0;
+}
+
+// After injectUserCards, so cards you added yourself resolve too.
+function setupWatchlist() {
+  try { _wlUnify(); } catch (e) { console.error(e); }
+  if (_pageShown('pageHome')) renderHomeDashboard(); else updateAlertsBadge();
+}
+
+// How many cards can be bought now, shown on the Watchlist tab.
+function updateAlertsBadge(rows) {
+  if (!cardData) return;
+  const list = rows && rows.length !== undefined ? rows : readWatchlist();
+  const n = list.filter(r => r.state === 'buy').length;
+  const badge = $('alertsCount');
+  if (badge) { badge.textContent = String(n); badge.style.display = n ? 'flex' : 'none'; }
+  const tab = document.querySelector('.page-nav-btn[data-page="home"]');
+  if (tab) { if (n) tab.dataset.badge = n > 9 ? '9+' : String(n); else delete tab.dataset.badge; }
+}
+
+// =============================================================
+// Ideas — everything that answers "what else should I buy?"
+// =============================================================
+
+// Hand the shared catalogue scan to `cb`, running it at idle if needed. One
+// scan at a time: several callers can ask during startup and share the result.
+function withIdeas(cb) {
+  if (_recoCached) { cb(_recoCached); return; }
+  _recoWaiters.push(cb);
+  if (_recoBuildPending) return;
+  _recoBuildPending = true;
+  const idle = typeof requestIdleCallback === 'function'
+    ? f => requestIdleCallback(f, { timeout: 3000 }) : f => setTimeout(f, 1);
+  idle(() => {
+    _recoBuildPending = false;
+    if (!_recoCached) {
+      _recoCached = { ...buildAllHomeRecos(), ts: Date.now() };
+      _homeRecoPrefetch(_recoCached);
+    }
+    const waiting = _recoWaiters; _recoWaiters = [];
+    for (const f of waiting) { try { f(_recoCached); } catch (e) { console.error(e); } }
+  });
+}
+
+function _bestBuys(all) {
+  const tier = { 'must-buy': 3, 'buy': 2, 'worth-holding': 1 };
+  return (all.general || [])
+    .filter(r => r.marketGBP >= 15 && r.card.rc && r.card.sc && !wlEntry(r.card.i))
+    .sort((a, b) => ((tier[b.convictionTier] || 0) - (tier[a.convictionTier] || 0))
+      || (b.score + b.gemScore * 1.5) - (a.score + a.gemScore * 1.5));
+}
+
+function _ideaRowHtml(r, { avoid } = {}) {
+  const { card } = r;
+  let key = 'raw', gbp = r.marketGBP, roi = null;
+  if (!avoid) {
+    const rec = cardRecommendedBuy(card, usdToGbp(1));
+    const p = rec && _isPlainGrade(rec.key) ? gradePriceGBP(card, rec.key) : null;
+    if (p && p.gbp > 0 && !p.est) { key = rec.key; gbp = p.gbp; roi = rec.roi; }
+  }
+  const on = !!wlEntry(card.i);
+  const why = r.tasteAdded ? 'Like cards you watch' : (r.dip && r.dip.label) || '';
+  const setLine = [card.s, card.cn ? '#' + card.cn : ''].filter(Boolean).join(' ');
+  return `<div class="wl-row idea-row" data-id="${esc(card.i)}" role="link" tabindex="0">
+    ${_thumb(card)}
+    <div class="wl-main">
+      <div class="wl-name">${esc(card.n)}${_langTag(card)}</div>
+      <div class="wl-sub"><span class="wl-set">${esc(setLine)}</span>${why ? `<span class="wl-why if-open">${esc(why)}</span>` : ''}</div>
+    </div>
+    ${avoid ? '' : `<div class="wl-col if-open wl-move">${roi != null && roi > 0 ? `<span class="is-up">+${Math.min(999, Math.round(roi))}%</span><span class="wl-cap">5 years</span>` : ''}</div>`}
+    <div class="wl-col wl-now"><b>${fmtShort(gbp)}</b><span>${gradeLabel(key)}</span></div>
+    <button class="wl-eye${on ? ' is-on' : ''}" type="button" data-watch="${esc(card.i)}" aria-pressed="${on}" aria-label="Watch ${esc(card.n)}">${_ICON_EYE}</button>
+    ${avoid ? '' : `<button class="wl-x if-open" type="button" data-skip="${esc(card.i)}" aria-label="Not interested in ${esc(card.n)}">${_ICON_X}</button>`}
+  </div>`;
+}
+
+function renderIdeasPage() {
+  if (!cardData) return;
+  document.querySelectorAll('#ideasTabs [data-ideas]').forEach(b => {
+    const on = b.dataset.ideas === _ideasTab;
+    b.classList.toggle('is-on', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  document.querySelectorAll('[data-ideas-panel]').forEach(p => { p.hidden = p.dataset.ideasPanel !== _ideasTab; });
+  const scanning = '<div class="home-empty">Scanning the catalogue…</div>';
+  if (_ideasTab === 'best') {
+    try { renderHomePullbacks(); } catch {}
+    const el = $('ideasBest'), pb = document.querySelectorAll('#homePullbacks .wl-row').length;
+    if (el && !_recoCached && !el.querySelector('.wl-row')) el.innerHTML = scanning;
+    withIdeas(all => {
+      const every = _bestBuys(all).slice(0, 30);
+      const fit = _ideasShowAll ? every.length : _fitRows(150 + (pb ? 42 + pb * 53 : 0), 6);
+      const list = every.slice(0, fit);
+      if (el) el.innerHTML = list.length ? list.map(r => _ideaRowHtml(r)).join('')
+        + (every.length > list.length ? `<button class="more-btn" type="button" data-ideas-all>Show ${every.length - list.length} more</button>` : '')
+        : '<div class="home-empty">Nothing clears the bar inside your limit right now.</div>';
+    });
+  } else if (_ideasTab === 'grade') {
+    renderStandouts();
+  } else if (_ideasTab === 'under') {
+    const key = String(getMaxBudgetGBP());
+    if (_urLastResults && _urScanKey === key) urRender(_urLastResults);
+    else { _urScanKey = key; setTimeout(() => { try { urRunScan(); } catch {} }, 60); }
+  } else if (_ideasTab === 'grading') {
+    _renderIdeasGrading();
+  } else if (_ideasTab === 'avoid') {
+    const el = $('ideasAvoid');
+    if (!el) return;
+    if (!el.querySelector('.wl-row')) el.innerHTML = scanning;
+    setTimeout(() => {
+      const list = _buildTopAvoidPicks();
+      el.innerHTML = list.length ? _fitList(list.map(r => _ideaRowHtml(r, { avoid: true })), 180)
+        : '<div class="home-empty">Nothing reads as overpriced right now.</div>';
+    }, 30);
+  }
+}
+
+function _renderIdeasGrading() {
+  try { _renderHomeConsiderGrading(); } catch {}
+  try { _renderHomeAiGrades(); _renderHomeGradeCandidates(); } catch {}
+  withIdeas(all => { try { _renderRecoConsiderGrading(all.general); } catch {} });
+}
+
+function setupIdeas() {
+  $('ideasTabs')?.addEventListener('click', e => {
+    const b = e.target.closest('[data-ideas]');
+    if (!b) return;
+    _ideasTab = b.dataset.ideas;
+    renderIdeasPage();
+    window.scrollTo(0, 0);
+  });
+  $('soGradeToggle')?.addEventListener('click', e => {
+    const b = e.target.closest('[data-grade]');
+    if (!b) return;
+    _soGrade = b.dataset.grade;
+    $('soGradeToggle').querySelectorAll('.chip').forEach(x => x.classList.toggle('is-on', x === b));
+    renderStandouts();
+  });
+  $('pageIdeas')?.addEventListener('click', e => {
+    if (!e.target.closest('[data-ideas-all]')) return;
+    _ideasShowAll = true; renderIdeasPage();
+  });
+}
+
+// =============================================================
+// Card page — the decision, then the grades it rests on
+// =============================================================
+
+function _cardStrategies(card) {
+  return _renderedStrategies && _renderedStrategies.cardId === card.i ? _renderedStrategies : null;
+}
+
+// The grade the decision block is talking about: the one tapped in the ladder,
+// else the one being watched, else the model's pick.
+function _focusGrade(card) {
+  if (_cvGrade) return _cvGrade;
+  const w = wlEntry(card.i);
+  if (w) return w.grade || 'raw';
+  const gold = _cardStrategies(card)?.medals?.gold;
+  return gold && _isPlainGrade(gold.key) ? gold.key : 'raw';
+}
+
+function renderCardDecision(card) {
+  const host = $('cvDecide');
+  if (!host || !card) return;
+  if (document.activeElement && host.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+  const rs = _cardStrategies(card), fx = usdToGbp(1);
+  const print = _activePrintVariant || 'unlimited';
+  const w = wlEntry(card.i);
+  const key = _focusGrade(card);
+  const sel = rs && rs.strategies.find(s => s.key === key && !s.na);
+  const gold = rs && rs.medals && rs.medals.gold;
+  const now = sel && sel.today > 0 ? sel.today * fx : gradePriceGBP(card, key, print).gbp;
+  const est = !!(sel && sel.estimated);
+  const sig = _lastSignal && _lastSignal.id === card.i ? _lastSignal : null;
+  const v = VERDICT[sig && sig.signal] || VERDICT.HOLD;
+  const read = w ? wlRead(w) : null;
+  const hit = read && read.state === 'buy';
+  let timing = null;
+  try { timing = _entryTimingNote(card); } catch {}
+  const target = w ? w.targetGBP : 0;
+  const tile = (label, value, sub, cls) => `<div class="cv-tile ${cls || ''}"><span class="cv-l">${label}</span><span class="cv-v">${value}</span><span class="cv-s">${sub}</span></div>`;
+
+  host.innerHTML = `
+    <div class="cv-verdict ${hit ? 'is-buy' : v.cls}">
+      <span class="cv-tag">${hit ? 'Buy now' : v.label}</span>
+      <span class="cv-reason">${esc(hit ? `${gradeLabel(read.grade)} · ${read.why}` : (sig && sig.text) || 'Waiting for a price to judge this card on.')}</span>
+    </div>
+    <div class="cv-tiles">
+      ${gold ? tile('Best buy', gradeLabel(gold.key), fmtShort(gold.today * fx), 'cv-tile-tap" data-cv-grade="' + esc(gold.key)) : tile('Best buy', '—', 'no sold prices')}
+      ${tile('Pay up to', sel && sel.buyAllInGBP > 0 && !est ? fmtShort(sel.buyAllInGBP) : '—', est ? `${gradeLabel(key)} has no sales` : `${gradeLabel(key)}, all-in`)}
+      <label class="cv-tile cv-tile-in"><span class="cv-l">${w ? 'Your target' : 'Watch at'}</span>
+        <span class="cv-v">£<input id="cvTarget" type="number" min="0" step="1" inputmode="decimal" value="${target > 0 ? +(+target).toFixed(target >= 100 ? 0 : 2) : ''}" placeholder="${now > 0 ? Math.round(now * WL_DEFAULT_OFF) : ''}" aria-label="Target price"></span>
+        <span class="cv-s">${w && (w.grade || 'raw') !== key ? `for ${gradeLabel(w.grade || 'raw')}` : gradeLabel(key)}</span></label>
+    </div>
+    ${timing ? `<p class="cv-timing is-${timing.tone}" title="${esc(timing.text)}"><b>${esc(timing.label)}.</b> <span class="if-open">${esc(timing.text)}</span></p>` : ''}`;
+  renderCardLadder(card);
+}
+
+const _MEDAL = { gold: 'Best buy', silver: 'Step up', bronze: 'Cheapest way in' };
+
+let _routesAll = false;     // Strategy table: every grade, or the ones that matter
+function renderCardLadder(card) {
+  const host = $('cvLadder');
+  if (!host || !card) return;
+  const rs = _cardStrategies(card), fx = usdToGbp(1);
+  // An estimate below PSA 7 is a ratio applied to a ratio; the Strategy tab has
+  // it for anyone who wants it, but it does not earn a row here.
+  const rows = rs ? rs.strategies.filter(s => !s.na && s.today > 0 && s.key !== 'ace'
+    && !(s.estimated && s.grade < 7 && /^psa/.test(s.key))) : [];
+  if (!rows.length) {
+    host.innerHTML = '<p class="cv-none">No grade prices for this card yet. They appear once a source has a sale to report.</p>';
+    return;
+  }
+  const medalOf = k => ['gold', 'silver', 'bronze'].find(m => rs.medals && rs.medals[m] && rs.medals[m].key === k);
+  const key = _focusGrade(card), w = wlEntry(card.i);
+  const rank = s => s.key === 'raw' ? 0 : s.key === 'gamble' ? 0.5 : 11 - s.grade + 1;
+  const sorted = [...rows].sort((a, b) => rank(a) - rank(b));
+  // The rows the decision refers to come first, then raw, then the top grades,
+  // until the screen is full: seven on an opened Duo, four closed, all of them on a big screen.
+  const max = window.innerWidth >= 821 ? Math.max(6, Math.floor((window.innerHeight - 330) / 32)) : _isOpenWidth() ? Math.max(5, Math.floor((window.innerHeight - 690) / 28)) : 4;
+  const weight = s => s.key === key ? 0 : medalOf(s.key) ? 1 : w && (w.grade || 'raw') === s.key ? 1 : s.key === 'raw' ? 2
+    : s.key === 'gamble' ? 5 : (s.estimated ? 30 : 3) + (10 - s.grade) / 10;
+  const all = _ladderAll || sorted.length <= max + 1;
+  const keep = new Set((all ? sorted : [...sorted].sort((a, b) => weight(a) - weight(b)).slice(0, max)).map(s => s.key));
+  const more = sorted.length > max + 1
+    ? ` <button class="wl-link ladder-all" type="button" data-ladder-all>${_ladderAll ? 'Fewer' : `All ${sorted.length}`}</button>` : '';
+  host.innerHTML = `<table class="ladder"><thead><tr><th>Grade${more}</th><th>Price</th><th class="if-open">Pay up to</th><th class="if-open">In 5 years</th><th>Return</th></tr></thead><tbody>${sorted.filter(s => keep.has(s.key)).map(s => {
+    const m = medalOf(s.key);
+    const pick = _isPlainGrade(s.key);
+    const roi = Math.round(s.roi);
+    return `<tr class="${[s.key === key ? 'is-sel' : '', s.estimated ? 'is-est' : ''].filter(Boolean).join(' ')}"${pick ? ` data-cv-grade="${s.key}" tabindex="0"` : ''}>
+      <td><span class="ladder-g">${gradeLabel(s.key)}</span>${m ? `<span class="medal medal-${m}">${m === 'silver' && rs.medals.gold && s.today < rs.medals.gold.today ? 'Alternative' : _MEDAL[m]}</span>` : ''}${w && (w.grade || 'raw') === s.key ? '<span class="ladder-w" title="The grade you are watching">watching</span>' : ''}</td>
+      <td>${s.estimated ? '~' : ''}${fmtShort(s.today * fx)}</td>
+      <td class="if-open">${s.estimated ? '<span class="wl-none">no sales</span>' : fmtShort(s.buyAllInGBP > 0 ? s.buyAllInGBP : s.today * fx)}</td>
+      <td class="if-open">${s.yr5 > 0 ? fmtShort(s.yr5 * fx) : '—'}</td>
+      <td class="${s.estimated ? '' : roi > 0 ? 'is-up' : roi < 0 ? 'is-down' : ''}">${s.estimated ? '—' : _signPct(Math.min(999, roi))}</td></tr>`;
+  }).join('')}</tbody></table>`;
+}
+
+function _pickLadderGrade(key) {
+  if (!selectedCard || !_isPlainGrade(key)) return;
+  _cvGrade = key;
+  renderCardDecision(selectedCard);
+}
+
+function closeCardView() {
+  document.getElementById('pagePredict')?.classList.remove('cv-open');
+  document.title = 'Pokémon Price Predictor';
+  try { history.replaceState(null, '', '#predict'); } catch {}
+  // Back to the results you came from, if there was a search.
+  if ($('searchInput')?.value.trim()) $('searchResults')?.classList.add('open');
+  renderSearchHome();
+  window.scrollTo(0, 0);
+}
+
+function setupCardView() {
+  const page = document.getElementById('pagePredict');
+  page?.addEventListener('click', e => {
+    if (e.target.closest('[data-ladder-all]')) { _ladderAll = !_ladderAll; if (selectedCard) renderCardLadder(selectedCard); return; }
+    const g = e.target.closest('[data-cv-grade]');
+    if (g) _pickLadderGrade(g.dataset.cvGrade);
+  });
+  page?.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.matches?.('tr[data-cv-grade]')) _pickLadderGrade(e.target.dataset.cvGrade);
+    if (e.key === 'Enter' && e.target.id === 'cvTarget') e.target.blur();
+  });
+  page?.addEventListener('change', e => {
+    if (e.target.id !== 'cvTarget' || !selectedCard) return;
+    const v = parseFloat(e.target.value);
+    const key = _focusGrade(selectedCard), print = _activePrintVariant || 'unlimited';
+    e.target.blur();
+    if (!(v > 0)) { renderCardDecision(selectedCard); return; }
+    const w = wlEntry(selectedCard.i);
+    if (!w) { addToWatchlist(selectedCard, { grade: key, print, target: v }); return; }
+    w.grade = key; w.targetGBP = +v.toFixed(2);
+    if (print !== 'unlimited') w.print = print; else delete w.print;
+    saveWishlist(); _watchChanged();
+  });
+  // Folding or unfolding changes how wide the chart is; redraw it to fit so the
+  // axis text stays readable instead of scaling with the picture.
+  let t = null, lastW = window.innerWidth;
+  window.addEventListener('resize', () => {
+    if (window.innerWidth === lastW) return;
+    lastW = window.innerWidth;
+    clearTimeout(t);
+    t = setTimeout(() => {
+      if (selectedCard && _pageShown('pagePredict')) { renderCardLadder(selectedCard); try { renderPriceHistory(selectedCard); } catch {} }
+      if (_pageShown('pageHome')) renderHomeDashboard();
+      if (_pageShown('pageIdeas')) { _homeGradingHash = ''; renderIdeasPage(); }
+      if (_pageShown('pageBudget')) renderBudgetPage();
+      if (_pageShown('pagePredict') && !selectedCard) renderSearchHome();
+    }, 120);
+  }, { passive: true });
+}
+
+// ---- Search page: recently opened cards, until there is a query ----
+const RECENT_KEY = 'recent-cards-v1';   // device-local
+function _recentCards() { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]') || []; } catch { return []; } }
+function _noteRecent(id) {
+  const list = [id, ..._recentCards().filter(x => x !== id)].slice(0, 12);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch {}
+}
+function renderSearchHome() {
+  const host = $('searchHome');
+  if (!host || !cardData) return;
+  const cards = _recentCards().map(getCardById).filter(Boolean).slice(0, _fitRows(180, 4));
+  host.innerHTML = cards.length ? `<h2 class="wl-h">Recently opened</h2>` + cards.map(c => {
+    const on = !!wlEntry(c.i), usd = getCurrentPrice(c);
+    return `<div class="wl-row" data-id="${esc(c.i)}" role="link" tabindex="0">${_thumb(c)}
+      <div class="wl-main"><div class="wl-name">${esc(c.n)}${_langTag(c)}</div><div class="wl-sub"><span class="wl-set">${esc([c.s, c.cn ? '#' + c.cn : ''].filter(Boolean).join(' '))}</span></div></div>
+      <div class="wl-col wl-now"><b>${usd > 0 ? fmtShort(usdToGbp(usd)) : '—'}</b><span>Raw</span></div>
+      <button class="wl-eye${on ? ' is-on' : ''}" type="button" data-watch="${esc(c.i)}" aria-pressed="${on}" aria-label="Watch ${esc(c.n)}">${_ICON_EYE}</button></div>`;
+  }).join('') : '<div class="home-empty">Type a name, a number such as 4/102, or a set. Cards you open are kept here.</div>';
+}
+
+
+
 
 // ── end Upgrades list ──────────────────────────────────────────────────────
 
-
-function setupWishlist() {
-  $('wishlistToggle').addEventListener('click', () => toggleSidePanel('wishlistPanel'));
-  $('wishlistClose').addEventListener('click', () => { $('wishlistPanel').style.display = 'none'; });
-  $('addWishlistBtn').addEventListener('click', () => toggleCardInWishlist());
-  $('addAiAnalysisBtn').addEventListener('click', () => {
-    if (!selectedCard) return;
-    _showCardAiOverlay(selectedCard);
-  });
-  $('cardBackBtn')?.addEventListener('click', () => go(_prevPage));
-
-  // Delegated listeners — wired once so renderWishlist() can skip re-attaching.
-  const list = $('wishlistList');
-  if (list) {
-    list.addEventListener('click', e => {
-      if (e.target.closest('.wishlist-target-input') || e.target.closest('.pi-toggle')) return;
-      const removeBtn = e.target.closest('.wishlist-remove');
-      if (removeBtn) {
-        e.stopPropagation();
-        wishlist = wishlist.filter(w => w.id !== removeBtn.dataset.id);
-        saveWishlist(); renderWishlist(); updateWishlistButton();
-        return;
-      }
-      const item = e.target.closest('.wishlist-item');
-      if (item) selectCard(item.dataset.id);
-    });
-    list.addEventListener('click', e => {
-      const input = e.target.closest('.wishlist-target-input');
-      if (input) e.stopPropagation();
-    });
-    list.addEventListener('change', e => {
-      const input = e.target.closest('.wishlist-target-input');
-      if (!input) return;
-      const w = wishlist.find(x => x.id === input.dataset.id);
-      if (w) {
-        w.targetGBP = +parseFloat(input.value || '0').toFixed(2);
-        saveWishlist(); // no full re-render — just persist the new target
-        _homeWishHash = ''; // force home wishlist to recompute alert state on next nav
-      }
-    });
-  }
-
-  renderWishlist();
-}
-
-function toggleSidePanel(id) {
-  if (id === 'comparePanel') { openComparePanel(); return; }
-  ['wishlistPanel', 'alertsPanel'].forEach(p => {
-    const el = document.getElementById(p);
-    if (!el) return;
-    el.style.display = p === id ? (el.style.display === 'none' ? 'block' : 'none') : 'none';
-  });
-}
 
 
 // Normalise a species name for POKEDEX_NUM lookup. Must stay identical to
@@ -7176,40 +7371,7 @@ function dexNumOf(cardName) {
 }
 
 
-// Extract the species name from a card name (Gen 1/2 edge cases handled).
-// Lives at module level so it can be called from event handlers as well as renderBinderPage.
-function speciesOf(name) {
-  if (!name) return 'Unknown';
-  if (/^mr\.?\s*mime/i.test(name)) return 'Mr. Mime';
-  if (/^farfetch.d/i.test(name)) return "Farfetch'd";
-  if (/^ho.oh/i.test(name)) return 'Ho-Oh';
-  if (/^nidoran[♀♂]/i.test(name)) return 'Nidoran';
-  if (/^mime\s+jr/i.test(name)) return 'Mime Jr.';
-  return name.trim().split(/\s+/)[0];
-}
-
 // ── Module-level binder helpers (used by both renderBinderPage and detail panel) ──
-
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Binder Pages — a themed spread that fills itself
-//
-// Pick a theme; the page is assembled from what is owned first, then the
-// wishlist, then the cards worth buying to finish it. "Balanced" here is a
-// stated arrangement rule, not taste: the strongest card takes the centre,
-// the next four take the corners, and mirrored pockets are matched on print
-// style where the pool allows, so the spread reads as one piece rather than a
-// pile. Every gap is a concrete buy with a price and a reason.
-//
-// Themes are limited by what the catalogue carries. It has number, name, set,
-// rarity and price, plus a species → dex lookup — no type, artist or evolution
-// data. So a Pokémon, a set, an era and a rarity tier work today; type and
-// evolution-line pages need a species table added first. The theme kinds are a
-// registry so those slot in without touching the rest.
-// ═══════════════════════════════════════════════════════════════════════════
-
-
-// ---- Binder Pages: rendering + wiring -------------------------------------
 
 
 // Returns the timestamp (ms) for 6AM UTC today (= 6AM GMT).
@@ -7273,7 +7435,7 @@ async function _globalSilentRefresh() {
   _globalRefreshRunning = false;
   // Re-render home sections with fresh prices if the user is currently on that page.
   if (document.getElementById('pageHome')?.style.display !== 'none') {
-    try { _renderHomeCombinedWishlist(); _renderHomeWatchlist(); } catch {}
+    try { renderHomeDashboard(); } catch {}
   }
 }
 
@@ -7380,116 +7542,6 @@ async function _hydrateFromPriceWarm() {
   }
 }
 
-
-function toggleCardInWishlist(id) {
-  const card = id ? (getCardById(id)) : selectedCard;
-  if (!card) return;
-  const idx = wishlist.findIndex(w => w.id === card.i);
-  if (idx >= 0) {
-    wishlist.splice(idx, 1);
-  } else {
-    const currentUSD = getCurrentPrice(card);
-    const currentGBP = usdToGbp(currentUSD);
-    // Default target: 15% below current price
-    const targetGBP = +(currentGBP * 0.85).toFixed(2);
-    wishlist.push({
-      id: card.i,
-      name: card.n,
-      set: card.s,
-      lang: card.lang || 'EN',
-      img: getCardImg(card),
-      addedDate: new Date().toISOString(),
-      addedPriceGBP: currentGBP,
-      targetGBP: targetGBP,
-    });
-  }
-  saveWishlist();
-  renderWishlist();
-  updateWishlistButton();
-}
-
-function updateWishlistButton() {
-  const btn = $('addWishlistBtn');
-  if (!btn || !selectedCard) return;
-  const inList = wishlist.some(w => w.id === selectedCard.i);
-  btn.classList.toggle('in-wishlist', inList);
-  btn.title = inList ? 'Remove from wishlist' : 'Add to wishlist';
-}
-
-function saveWishlist() {
-  localStorage.setItem('pkm-wishlist', JSON.stringify(wishlist));
-  _recoCached = null;
-}
-
-function renderWishlist() {
-  const list = $('wishlistList');
-  const countEl = $('wishlistCount');
-  const totalEl = $('wishlistTotal');
-  if (!list) return;
-
-  if (wishlist.length === 0) {
-    list.innerHTML = '<div class="portfolio-empty">No wishlisted cards yet. Open a card and tap the heart icon to add it. Set a target price to get a BUY alert when the market drops below it.</div>';
-    countEl.style.display = 'none';
-    totalEl.textContent = '0 cards · £0';
-    return;
-  }
-
-  countEl.textContent = wishlist.length;
-  countEl.style.display = 'flex';
-
-  let totalCurrent = 0;
-  let alertCount = 0;
-  const items = wishlist.map(w => {
-    const currentCard = getCardById(w.id);
-    const cached = getCachedPrice(w.id);
-    const currentUSD = cached
-      ? (cached.pcUngraded || cached.market || cached.mid || (currentCard ? currentCard.p : 0))
-      : (currentCard ? currentCard.p : 0);
-    const currentGBP = usdToGbp(currentUSD);
-    totalCurrent += currentGBP;
-    const target = w.targetGBP || 0;
-    let alertClass = 'alert-far', alertLabel = 'Watching';
-    let rowClass = '';
-    if (target > 0) {
-      if (currentGBP <= target) {
-        alertClass = 'alert-buy';
-        alertLabel = 'BUY NOW';
-        alertCount++;
-        rowClass = 'alert-buy';
-      } else if (currentGBP <= target * 1.10) {
-        alertClass = 'alert-watch';
-        alertLabel = 'Close';
-      }
-    }
-    return `
-      <div class="wishlist-item-card ${rowClass}" data-id="${w.id}">
-        <div class="wishlist-item ${rowClass}" data-id="${w.id}">
-          ${w.img ? `<img class="wishlist-item-img" src="${_hiresUrl(w.img)}" alt="" loading="lazy" decoding="async" onerror="_onImgError(this)">` : '<div class="wishlist-item-img"></div>'}
-          <div class="wishlist-item-info">
-            <div class="wishlist-item-name">${esc(w.name)}</div>
-            <div class="wishlist-item-meta">
-              <span>${esc(w.set)}</span>
-              <span class="lang-pill">${w.lang === 'JP' ? '🇯🇵 JP' : '🇬🇧 EN'}</span>
-              <span class="wishlist-alert ${alertClass}">${alertLabel}</span>
-              ${piRenderButton(w.id, currentUSD)}
-            </div>
-          </div>
-          <div class="wishlist-target">
-            <div class="wishlist-current">£${currentGBP.toFixed(2)}</div>
-            <input class="wishlist-target-input" type="number" step="0.01" min="0" value="${target.toFixed(2)}" data-id="${w.id}" title="Target price (GBP)">
-            <div class="wishlist-target-label">Target £</div>
-          </div>
-          <button class="wishlist-remove" data-id="${w.id}" title="Remove">✕</button>
-        </div>
-        ${piRenderPanel(w.id)}
-      </div>
-    `;
-  });
-  list.innerHTML = items.join('');
-  totalEl.textContent = `${wishlist.length} cards · £${totalCurrent.toFixed(2)}` + (alertCount > 0 ? ` · ${alertCount} BUY` : '');
-
-  piWireToggles(list);
-}
 
 // =============================================================
 // Compare (English vs Japanese, or any two cards)
@@ -8152,282 +8204,8 @@ function setupScreener() {
 }
 
 // ---- Value Picks ----
-let vpFilter = 'all';
-
-function scanValuePicks(filter) {
-  if (!cardData || !cardData.cards) return [];
-
-  const cards = cardData.cards;
-  const GRADING_COST_USD = 30; // ~£25 PSA grading cost
-
-  const scored = [];
-  for (let i = 0; i < cards.length; i++) {
-    const c = cards[i];
-    if (c.p < 5) continue; // only cards with meaningful market value
-    if (filter === 'EN' && c.lang === 'JP') continue;
-    if (filter === 'JP' && c.lang !== 'JP') continue;
-
-    const charMult = getCharacterMultiplier(c.n, c);
-    if (charMult < 1.1) continue;
-
-    const rarityInfo = RARITY_RATES[cardRarityCode(c)] || RARITY_RATES[''];
-    const rarityRate = rarityInfo.base;
-    if (rarityRate < 0.10) continue;
-
-    const marketPrice = c.p;
-
-    // ---- Grading arbitrage (primary value signal) ----
-    const psa10 = (c.p10 && c.p10 > 0) ? c.p10 : 0;
-    const gradingRatio = psa10 > 0 ? psa10 / marketPrice : 0;
-    const gradingProfit = psa10 > 0 ? psa10 - marketPrice - GRADING_COST_USD : 0;
-    const gradingROI = psa10 > 0 ? gradingProfit / (marketPrice + GRADING_COST_USD) : 0;
-
-    // Need either good grading potential OR strong character at reasonable price
-    if (gradingROI < 0.3 && charMult < 1.3) continue;
-
-    // ---- Pull cost (supply) ----
-    let pullCost = 7.65;
-    if (setsData && setsData[c.sc]) {
-      const set = setsData[c.sc];
-      const rarity = set.rarities && set.rarities[c.rc];
-      if (rarity && rarity.pullRate > 0) {
-        const packsPerHit = Math.round(1 / rarity.pullRate);
-        const totalPacks = packsPerHit * rarity.count;
-        pullCost = totalPacks / 100;
-      }
-    }
-
-    // ---- Model price (character premium on top of market) ----
-    const sf = Math.pow(PULL_MULT, pullCost);
-    const impliedDes = Math.log(marketPrice / (BASE * sf)) / Math.log(DES_MULT);
-    if (impliedDes < 1) continue; // market must show this is above bulk
-    const charBoost = Math.min(0.8, (charMult - 1) * 1.2);
-    const modelDes = Math.min(10, impliedDes + charBoost);
-    const { priceUSD: modelPrice } = predictPrice(pullCost, modelDes);
-
-    // ---- Set age (supply tightening) ----
-    const ageMonths = cardAgeMonths(c);
-    const ageFactor = ageMonths > 48 ? 1.35 : ageMonths > 24 ? 1.15 : ageMonths < 6 ? 0.8 : 1.0;
-
-    // ---- Composite value score ----
-    const gradingScore = gradingROI > 0 ? (1 + Math.min(gradingROI, 3)) : 1;
-    const valueScore = gradingScore * charMult * ageFactor * (1 + rarityRate) * (modelPrice / marketPrice);
-
-    // ---- Reasons ----
-    const reasons = [];
-    if (charMult >= 1.4) reasons.push('Fan favourite');
-    else if (charMult >= 1.2) reasons.push('Popular character');
-    if (gradingROI > 0.5) reasons.push('PSA 10: ' + gradingRatio.toFixed(1) + '× raw');
-    if (ageMonths > 36) reasons.push('Proven set');
-    if (rarityRate >= 0.20) reasons.push('Chase pull');
-
-    // Target price: best realistic outcome (model or PSA 10)
-    const targetPrice = psa10 > modelPrice ? psa10 : modelPrice;
-    const upside = ((targetPrice / marketPrice - 1) * 100).toFixed(0);
-
-    scored.push({
-      card: c,
-      marketPrice,
-      modelPrice,
-      targetPrice,
-      psa10,
-      ratio: targetPrice / marketPrice,
-      upside,
-      rarity: rarityInfo.label,
-      pullCost,
-      des: modelDes,
-      valueScore,
-      reasons: reasons.join(' · ') || 'Character premium',
-      signal: targetPrice / marketPrice > 2 ? 'STRONG BUY' : 'BUY',
-      signalCls: targetPrice / marketPrice > 2 ? 'signal-strong-buy' : 'signal-buy',
-    });
-  }
-
-  scored.sort((a, b) => b.valueScore - a.valueScore);
-  // Diversify: max 2 cards per character name
-  const result = [];
-  const charCount = {};
-  for (const pick of scored) {
-    const baseName = pick.card.n.replace(/ ex$/i, '').replace(/ V$/i, '').replace(/ VMAX$/i, '').replace(/ VSTAR$/i, '').replace(/ GX$/i, '').replace(/ EX$/i, '').replace(/ \(JP\)$/i, '').trim();
-    charCount[baseName] = (charCount[baseName] || 0) + 1;
-    if (charCount[baseName] <= 2) result.push(pick);
-    if (result.length >= 10) break;
-  }
-  return result;
-}
-
-function renderValuePicks(filter) {
-  const list = $('valuePicksList');
-  const picks = scanValuePicks(filter || vpFilter);
-
-  if (picks.length === 0) {
-    list.innerHTML = '<div class="vp-loading">No standout value picks found for this filter</div>';
-    return;
-  }
-
-  list.innerHTML = picks.map((p, i) => {
-    const c = p.card;
-    const isJP = c.lang === 'JP';
-    const langBadge = isJP
-      ? '<span class="vp-lang vp-jp">🇯🇵</span> '
-      : '<span class="vp-lang vp-en">EN</span> ';
-    const rankClass = i === 0 ? 'gold' : i === 1 ? 'silver' : i === 2 ? 'bronze' : '';
-    const upsideClass = p.ratio > 1.5 ? 'big-upside' : 'med-upside';
-
-    return `
-      <div class="vp-item" data-id="${c.i}">
-        <div class="vp-rank ${rankClass}">${i + 1}</div>
-        <img class="vp-img" src="${getCardImg(c)}" alt="" loading="lazy" decoding="async" onerror="_onImgError(this)">
-        <div class="vp-info">
-          <div class="vp-name">${esc(c.n)}${hasCounterpart(c) ? `<span class="search-result-cp-flag" title="${isJP ? 'English' : 'Japanese'} counterpart available">⇄ ${isJP ? 'EN' : 'JP'}</span>` : ''}</div>
-          <div class="vp-meta">${langBadge}${esc(c.s)} · ${p.rarity}</div>
-        </div>
-        <div class="vp-values">
-          <div class="vp-market">Raw: ${fmtGBP(p.marketPrice)}</div>
-          ${p.psa10 > 0 ? `<div class="vp-psa10">PSA 10: ${fmtGBP(p.psa10)}</div>` : `<div class="vp-model">Model: ${fmtGBP(p.modelPrice)}</div>`}
-          <div class="vp-upside ${upsideClass}">↑${p.upside}%</div>
-          <div class="vp-reasons">${p.reasons}</div>
-          <span class="vp-signal ${p.signalCls}">${p.signal}</span>
-        </div>
-      </div>`;
-  }).join('');
-
-  // Click handler — select the card
-  list.querySelectorAll('.vp-item').forEach(el => {
-    el.addEventListener('click', () => {
-      const cardId = el.dataset.id;
-      if (cardId) {
-        selectCard(cardId);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-    });
-  });
-
-  // Enrich with live Collectrics data
-  enrichValuePicksFromCollectrics(picks);
-}
 
 // ---- Live Collectrics enrichment for value picks ----
-async function enrichValuePicksFromCollectrics(picks) {
-  const proxyBase = 'https://api.codetabs.com/v1/proxy/?quest=';
-  const items = document.querySelectorAll('.vp-item');
-
-  for (let i = 0; i < picks.length; i++) {
-    const p = picks[i];
-    const c = p.card;
-    const el = items[i];
-    if (!el) continue;
-
-    try {
-      // Build search query: card name + card number if available
-      const searchName = c.n.replace(/ \(JP\)$/i, '').trim();
-      const q = c.cn ? `${searchName} #${c.cn}` : searchName;
-      const apiUrl = `https://mycollectrics.com/api/search/cards?sort=raw_desc&limit=5&offset=0&q=${encodeURIComponent(q)}`;
-      const proxyUrl = proxyBase + encodeURIComponent(apiUrl);
-
-      const r = await fetch(proxyUrl);
-      if (!r.ok) continue;
-      const text = await r.text();
-      let d;
-      try { d = JSON.parse(text); } catch(pe) { continue; }
-      
-      if (!d.results || d.results.length === 0) continue;
-
-      // Match: find the result that best matches our card
-      const match = d.results.find(res => {
-        const nameMatch = res['product-name']?.toLowerCase().includes(searchName.toLowerCase().split(' ')[0]);
-        return nameMatch;
-      }) || d.results[0];
-
-      if (!match) continue;
-
-      // Extract live data
-      const liveRaw = match['raw-price'] || match['collectrics-raw-price'];
-      const livePsa10 = match['psa-10-price'];
-      const gemPct = match['psa-gem-pct'];
-      const liveRatio = livePsa10 > 0 && liveRaw > 0 ? livePsa10 / liveRaw : 0;
-
-      // Update the DOM with live Collectrics data
-      const valuesDiv = el.querySelector('.vp-values');
-      if (!valuesDiv) continue;
-
-      // Update raw price
-      const marketEl = valuesDiv.querySelector('.vp-market');
-      if (marketEl && liveRaw > 0) {
-        marketEl.innerHTML = `Raw: ${fmtGBP(liveRaw)} <span class="vp-live-tag">LIVE</span>`;
-      }
-
-      // Update PSA 10 price
-      const psa10El = valuesDiv.querySelector('.vp-psa10') || valuesDiv.querySelector('.vp-model');
-      if (psa10El && livePsa10 > 0) {
-        psa10El.className = 'vp-psa10';
-        psa10El.textContent = `PSA 10: ${fmtGBP(livePsa10)}`;
-      }
-
-      // Update upside %
-      const upsideEl = valuesDiv.querySelector('.vp-upside');
-      if (upsideEl && liveRatio > 1) {
-        const liveUpside = ((liveRatio - 1) * 100).toFixed(0);
-        upsideEl.textContent = `\u2191${liveUpside}%`;
-        upsideEl.className = 'vp-upside ' + (liveRatio > 2 ? 'big-upside' : 'med-upside');
-      }
-
-      // Add gem rate if available
-      if (gemPct && gemPct > 0) {
-        const reasonsEl = valuesDiv.querySelector('.vp-reasons');
-        if (reasonsEl) {
-          const gemStr = `Gem rate ${(gemPct * 100).toFixed(0)}%`;
-          const existing = reasonsEl.textContent;
-          if (!existing.includes('Gem rate')) {
-            reasonsEl.textContent = existing ? existing + ' \u00b7 ' + gemStr : gemStr;
-          }
-        }
-      }
-
-      // Update signal based on live ratio
-      const signalEl = valuesDiv.querySelector('.vp-signal');
-      if (signalEl && liveRatio > 0) {
-        if (liveRatio > 2) {
-          signalEl.textContent = 'STRONG BUY';
-          signalEl.className = 'vp-signal signal-strong-buy';
-        } else if (liveRatio > 1.3) {
-          signalEl.textContent = 'BUY';
-          signalEl.className = 'vp-signal signal-buy';
-        }
-      }
-
-    } catch (e) {
-      // Silently skip on error — static data remains
-      console.warn('Collectrics enrichment failed for', c.n, e.message);
-    }
-
-    // Small delay between requests to avoid rate limiting
-    await new Promise(r => setTimeout(r, 350));
-  }
-}
-
-function setupValuePicks() {
-  // Filter buttons
-  document.querySelectorAll('.vp-filter-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.vp-filter-btn').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      vpFilter = btn.dataset.filter;
-      renderValuePicks(vpFilter);
-    });
-  });
-
-  // Refresh button
-  $('vpRefreshBtn').addEventListener('click', () => {
-    const btn = $('vpRefreshBtn');
-    btn.classList.add('spinning');
-    setTimeout(() => btn.classList.remove('spinning'), 600);
-    renderValuePicks(vpFilter);
-  });
-
-  // Initial render (deferred so it doesn't block page load)
-  setTimeout(() => renderValuePicks(vpFilter), 500);
-}
 
 // ================================================================
 // Quick Lookup — search PriceCharting on the fly for any card
@@ -9258,10 +9036,10 @@ function _phSeries(card, { print, days, grades }) {
   return out;
 }
 
-function _phSvg(series, { height = 200, fill = false, fx = 1, currency = '\u00a3' } = {}) {
+function _phSvg(series, { width = 640, height = 200, fill = false, fx = 1, currency = '\u00a3' } = {}) {
   const keys = Object.keys(series);
   if (!keys.length) return '';
-  const W = 640, H = height, PADL = 46, PADR = 10, PADT = 12, PADB = 28;
+  const W = width, H = height, PADL = 44, PADR = 8, PADT = 6, PADB = H < 90 ? 16 : 20;
   let tMin = Infinity, tMax = -Infinity, vMin = Infinity, vMax = -Infinity;
   for (const k of keys) for (const p of series[k]) {
     if (p.t < tMin) tMin = p.t; if (p.t > tMax) tMax = p.t;
@@ -9278,7 +9056,7 @@ function _phSvg(series, { height = 200, fill = false, fx = 1, currency = '\u00a3
   const y = v => H - PADB - (v / vMax) * (H - PADT - PADB);
 
   const money = v => currency + (v >= 1000 ? Math.round(v).toLocaleString() : v.toFixed(v < 10 ? 2 : 0));
-  const ticks = 4;
+  const ticks = H < 90 ? 1 : H < 150 ? 2 : 4, dates = W < 420 ? 2 : 4;
   let grid = '';
   for (let i = 0; i <= ticks; i++) {
     const v = vMax * i / ticks, yy = y(v);
@@ -9287,9 +9065,9 @@ function _phSvg(series, { height = 200, fill = false, fx = 1, currency = '\u00a3
   }
   const fmtDate = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   let xlab = '';
-  for (let i = 0; i <= 4; i++) {
-    const t = tMin + (tMax - tMin) * i / 4;
-    xlab += `<text class="ph-xtick" x="${x(t).toFixed(1)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}">${fmtDate(t)}</text>`;
+  for (let i = 0; i <= dates; i++) {
+    const t = tMin + (tMax - tMin) * i / dates;
+    xlab += `<text class="ph-xtick" x="${x(t).toFixed(1)}" y="${H - 4}" text-anchor="${i === 0 ? 'start' : i === dates ? 'end' : 'middle'}">${fmtDate(t)}</text>`;
   }
 
   let paths = '';
@@ -9385,6 +9163,7 @@ function _renderPrintPicker(card) {
 }
 
 let _phRange = '1Y';
+let _phMode = 'raw';   // which chart a closed screen shows
 function renderPriceHistory(card) {
   const host = document.getElementById('priceHistoryPanels');
   if (!host) return;
@@ -9408,27 +9187,29 @@ function renderPriceHistory(card) {
     return;
   }
   host.style.display = '';
-  const tabs = Object.keys(PH_RANGES).map(r =>
-    `<button type="button" class="ph-range${r === _phRange ? ' is-on' : ''}" data-ph-range="${r}">${r}</button>`).join('');
+  // Drawn at the size it is shown. Opened, both charts sit side by side;
+  // closed there is room for one, so the title becomes a switch.
+  const both = window.matchMedia('(min-width: 600px)').matches;
+  const hasRaw = Object.keys(rawS).length > 0, hasGraded = Object.keys(gradedAll).length > 0;
+  const mode = both ? 'both' : (_phMode === 'graded' && hasGraded) || !hasRaw ? 'graded' : 'raw';
+  const full = host.clientWidth || (host.parentElement ? host.parentElement.clientWidth : 0) || 340;
+  const width = Math.max(200, Math.floor(mode === 'both' ? (full - 16) / 2 : full));
+  const height = full > 700 ? 200 : both ? 104 : 60;
+  const tabs = `<span class="ph-ranges">${Object.keys(PH_RANGES).map(r =>
+    `<button type="button" class="ph-range${r === _phRange ? ' is-on' : ''}" data-ph-range="${r}" aria-pressed="${r === _phRange}">${r}</button>`).join('')}</span>`;
+  const swap = !both && hasRaw && hasGraded
+    ? `<span class="ph-swap">${[['raw', 'Raw'], ['graded', 'Graded']].map(([k, l]) =>
+        `<button type="button" class="ph-range${k === mode ? ' is-on' : ''}" data-ph-mode="${k}" aria-pressed="${k === mode}">${l}</button>`).join('')}</span>` : '';
 
-  const panel = (title, svg, legend, empty) => `
-    <div class="ph-panel">
-      <div class="ph-head">
-        <span class="ph-title">${title}</span>
-        <span class="ph-ranges">${tabs}</span>
-      </div>
-      ${svg ? `<div class="ph-plot">${svg}</div>` : `<div class="ph-empty">${empty}</div>`}
-      ${legend ? `<div class="ph-legend">${legend}</div>` : ''}
-    </div>`;
-
-  host.innerHTML =
-    panel('Ungraded Price History', _phSvg(rawS, { fill: true, fx }), '',
-          `No ungraded history in this ${_phRange} window.`) +
-    panel('Graded Price History',
-          Object.keys(gradedS).length ? _phSvg(gradedS, { height: 220, fx }) : '',
-          _phLegend(gradedAll, fx, '\u00a3'),
-          Object.keys(gradedAll).length ? 'Every grade is hidden — tap one below to show it.'
-                                        : `No graded history in this ${_phRange} window.`);
+  const plot = (svg, empty) => svg ? `<div class="ph-plot">${svg}</div>` : `<div class="ph-empty">${empty}</div>`;
+  const rawPanel = () => `<div class="ph-panel">${both ? '<div class="ph-cap">Raw price</div>' : ''}${
+    plot(_phSvg(rawS, { fill: true, fx, width, height }), `No raw sales in this ${_phRange} window.`)}</div>`;
+  const gradedPanel = () => `<div class="ph-panel">${both ? '<div class="ph-cap">Graded prices</div>' : ''}${
+    plot(Object.keys(gradedS).length ? _phSvg(gradedS, { fx, width, height }) : '',
+      hasGraded ? 'Every grade is hidden. Tap one below to show it.' : `No graded sales in this ${_phRange} window.`)}</div>`;
+  host.innerHTML = `<div class="ph-head"><span class="ph-title">Price history</span>${swap}${tabs}</div>
+    <div class="ph-row">${mode !== 'graded' ? rawPanel() : ''}${mode !== 'raw' ? gradedPanel() : ''}</div>
+    ${mode !== 'raw' && hasGraded ? `<div class="ph-legend">${_phLegend(gradedAll, fx, '\u00a3')}</div>` : ''}`;
 }
 
 // Renders the Collectr row and its price line under the PriceCharting grid.
@@ -9468,8 +9249,6 @@ function ensureCollectrData(card) {
                 el.setAttribute('data-collectr-img', _cr);
               }
             }
-            try { const bg = document.getElementById('cardHeroBg');
-                  if (bg && /svg\+xml/.test(bg.style.backgroundImage || '')) bg.style.backgroundImage = `url("${_cr}")`; } catch {}
           }
         } catch {}
         // The headline is painted before this lands, so it has to be repainted
@@ -11160,19 +10939,26 @@ init();
 // Market | Strategy | Grade tabs for the right-column sections
 // =============================================================
 
+let _cardTab = 'overview';
 function _predictTabActivate(tab) {
-  const saved = tab || localStorage.getItem('predict-active-tab') || 'market';
-  if (tab) localStorage.setItem('predict-active-tab', saved);
+  const bar = document.getElementById('predictTabBar');
+  const known = t => !!(t && bar && bar.querySelector(`.ptab[data-ptab="${t}"]`));
+  if (tab === 'grade') tab = 'strategy';   // folded into Strategy
+  if (known(tab)) _cardTab = tab;
+  const saved = known(_cardTab) ? _cardTab : 'overview';
   const tabBar = document.getElementById('predictTabBar');
   if (!tabBar) return;
   tabBar.querySelectorAll('.ptab').forEach(btn => {
     const isActive = btn.dataset.ptab === saved;
     btn.classList.toggle('ptab-active', isActive);
+    btn.classList.toggle('is-on', isActive);
     btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
   });
   document.querySelectorAll('[data-tab-group]').forEach(el => {
     el.classList.toggle('ptab-hidden', el.dataset.tabGroup !== saved);
   });
+  const page = $('pagePredict');
+  if (page) page.dataset.cvTab = saved;
 }
 
 function _initPredictTabs() {
@@ -11258,47 +11044,6 @@ function _openSnapshot() {
 
 // Initialise predict tabs once the DOM is ready
 _initPredictTabs();
-
-// =============================================================
-// Homepage tab groups (Watchlist/Wishlist · Recommendations · Buy)
-// =============================================================
-
-function _homeTabActivate(groupId, tab) {
-  const group = document.getElementById(groupId);
-  if (!group) return;
-  group.querySelectorAll('.ptab').forEach(btn => {
-    const active = btn.dataset.htab === tab;
-    btn.classList.toggle('ptab-active', active);
-    btn.setAttribute('aria-selected', active ? 'true' : 'false');
-  });
-  group.querySelectorAll('.home-htab-panel').forEach(panel => {
-    panel.style.display = panel.dataset.htabPanel === tab ? '' : 'none';
-  });
-  try { localStorage.setItem('home-tab-' + groupId, tab); } catch {}
-}
-
-function _initHomeTabs() {
-  ['hTabTopPicks', 'hTabColl', 'hTabWW', 'hTabReco', 'hTabBuy'].forEach(groupId => {
-    const group = document.getElementById(groupId);
-    if (!group || group._wired) return;
-    group._wired = true;
-    group.querySelectorAll('.ptab').forEach(btn => {
-      btn.addEventListener('click', () => {
-        _homeTabActivate(groupId, btn.dataset.htab);
-        if ((groupId === 'hTabColl' && btn.dataset.htab === 'coll-grading') ||
-            (groupId === 'hTabWW'  && btn.dataset.htab === 'grading')) {
-          _homeGradingHash = '';
-          try { _renderHomeConsiderGrading(); } catch {}
-        }
-      });
-    });
-    const saved = (() => { try { return localStorage.getItem('home-tab-' + groupId); } catch { return null; } })();
-    const first = group.querySelector('.ptab')?.dataset?.htab;
-    _homeTabActivate(groupId, saved || first);
-  });
-}
-
-_initHomeTabs();
 
 // =============================================================
 // PSA 1-10 Grade Range · Forecast across grades
@@ -11918,30 +11663,6 @@ async function renderPopGrowth(cardId) {
       ${movers.length ? `<span class="popg-movers">${esc(movers.join(' · '))}</span>` : ''}
       <span class="popg-note">${d.readings.length} readings · ${g.total_from.toLocaleString('en-GB')} → ${g.total_to.toLocaleString('en-GB')} graded</span>
     </div>`;
-}
-
-// PSA population badge for a Hold Strategy tile. Pop is the single most
-// useful number for judging a grade: a PSA 9 with a pop of 40 is a different
-// proposition from one with a pop of 4,000, and the share of the graded
-// population sitting at this grade says how hard the grade actually is.
-// Returns '' for the raw/gamble tiles and whenever pop hasn't loaded.
-function _holdPopBadge(popData, grade) {
-  if (!popData || !popData.pop || !grade) return '';
-  const n = popData.pop[grade];
-  if (!(n > 0)) return '';
-  let total = 0;
-  for (let g = 1; g <= 10; g++) total += (popData.pop[g] || 0);
-  const share = total > 0 ? (n / total) * 100 : 0;
-  // Scarcity read at this grade, relative to everything graded for the card.
-  const cls = n <= 100 ? 'hold-pop-rare' : n <= 1000 ? 'hold-pop-mid' : 'hold-pop-common';
-  const title = `PSA population at this grade: ${n.toLocaleString('en-GB')}`
-    + (total > 0 ? ` of ${total.toLocaleString('en-GB')} graded (${share.toFixed(1)}%)` : '');
-  // Only show the share when it's meaningful — a rounded "0%" next to the
-  // count reads as part of the number.
-  const shareStr = share >= 1 ? `${share.toFixed(0)}%` : (share > 0 ? '<1%' : '');
-  return `<span class="hold-pop ${cls}" title="${esc(title)}">Pop ${n.toLocaleString('en-GB')}`
-    + (shareStr ? `<span class="hold-pop-share">· ${shareStr}</span>` : '')
-    + `</span>`;
 }
 
 // In-flight guard so we don't fire duplicate pop/sales fetches for the same card
@@ -12748,9 +12469,11 @@ function renderEbayWatch() {
   list.innerHTML = mine.map(_ebwRow).join('');
   if (sub) {
     const auctions = mine.filter(e => e.listing?.is_auction && !(_ebayTimeLeft(e.listing.end_time) || {}).ended).length;
+    const again = document.getElementById('ebwRefresh');
+    if (again) again.style.display = mine.length ? '' : 'none';
     sub.textContent = mine.length
       ? `${mine.length} watched${auctions ? ` · ${auctions} live auction${auctions === 1 ? '' : 's'}` : ''}`
-      : 'paste a link to price it against the ladder';
+      : '';
   }
 }
 
@@ -12921,63 +12644,7 @@ function showDealToast(card, deal, fairValueGBP) {
   _dealHistory.unshift(entry);
   if (_dealHistory.length > 50) _dealHistory = _dealHistory.slice(0, 50);
   localStorage.setItem(DEAL_HISTORY_KEY, JSON.stringify(_dealHistory));
-  _updateDealHistoryBadge();
-}
-
-function _updateDealHistoryBadge() {
-  const badge = document.getElementById('dealHistoryCount');
-  if (!badge) return;
-  if (_dealHistory.length > 0) {
-    badge.textContent = _dealHistory.length > 9 ? '9+' : String(_dealHistory.length);
-    badge.style.display = 'inline-flex';
-  } else {
-    badge.style.display = 'none';
-  }
-}
-
-function renderDealHistory() {
-  const list = $('alertsList');
-  if (!list) return;
-  if (_dealHistory.length === 0) {
-    list.innerHTML = `<div class="portfolio-empty">No deal alerts yet. Deals appear here when a watched card shows strong eBay value — you'll get a notification automatically.</div>`;
-    return;
-  }
-  const now = Date.now();
-  list.innerHTML = _dealHistory.map((entry, idx) => {
-    const age = _timeAgo(now - entry.ts);
-    const sigClass = (entry.signal || '').includes('STRONG') ? 'sig-strong' : 'sig-buy';
-    const savingStr = entry.spreadPct > 0 ? `${entry.spreadPct.toFixed(0)}% below fair` : '';
-    const priceStr = entry.priceGBP ? `£${entry.priceGBP.toFixed(2)}` : '';
-    const fairStr  = entry.fairValueGBP ? `£${entry.fairValueGBP.toFixed(2)}` : '';
-    return `
-      <div class="deal-history-item">
-        ${entry.cardImg ? `<img class="alert-item-img" src="${esc(entry.cardImg)}" alt="" loading="lazy" decoding="async" onerror="_onImgError(this)">` : '<div class="alert-item-img"></div>'}
-        <div class="deal-history-info">
-          <div class="deal-history-name">${esc(entry.cardName)}</div>
-          <div class="deal-history-price">
-            <span class="alert-item-signal ${sigClass}">${esc(entry.signal)}</span>
-            ${priceStr ? `<span class="deal-history-gbp">${priceStr}</span>` : ''}
-            ${savingStr ? `<span class="deal-history-saving">${savingStr}</span>` : ''}
-            ${fairStr ? `<span class="deal-history-fair">fair ${fairStr}</span>` : ''}
-          </div>
-          <div class="deal-history-time">${age}</div>
-        </div>
-        <div class="deal-history-actions">
-          <button class="deal-open-card-btn" data-idx="${idx}" type="button">Open card</button>
-          ${entry.url ? `<a class="deal-ebay-link" href="${esc(entry.url)}" target="_blank" rel="noopener noreferrer">eBay ↗</a>` : ''}
-        </div>
-      </div>`;
-  }).join('');
-
-  list.querySelectorAll('.deal-open-card-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const entry = _dealHistory[parseInt(btn.dataset.idx, 10)];
-      if (!entry) return;
-      $('alertsPanel').style.display = 'none';
-      selectCard(entry.cardId);
-      document.querySelector('.page-nav-btn[data-page="predict"]')?.click();
-    });
-  });
+  if (_pageShown('pageHome')) { try { _renderWatchlistListings(); } catch {} }
 }
 
 async function pollWatchlistDeals() {
@@ -13052,55 +12719,8 @@ try { watchlist = JSON.parse(localStorage.getItem(WATCHLIST_KEY) || '[]'); } cat
 let dismissedAlerts = {};
 try { dismissedAlerts = JSON.parse(localStorage.getItem(WATCHLIST_ALERT_DISMISS_KEY) || '{}'); } catch { dismissedAlerts = {}; }
 
-function saveWatchlist() { localStorage.setItem(WATCHLIST_KEY, JSON.stringify(watchlist)); _recoCached = null; }
+function saveWatchlist() { localStorage.setItem(WATCHLIST_KEY, JSON.stringify(watchlist)); }
 function saveDismissed() { localStorage.setItem(WATCHLIST_ALERT_DISMISS_KEY, JSON.stringify(dismissedAlerts)); }
-
-function isWatched(cardId) { return watchlist.some(w => w.id === cardId); }
-
-function toggleCardInWatchlist(id) {
-  const card = id ? (getCardById(id)) : selectedCard;
-  if (!card) return;
-  const cardId = card.i;
-  const idx = watchlist.findIndex(w => w.id === cardId);
-  if (idx >= 0) {
-    watchlist.splice(idx, 1);
-    delete dismissedAlerts[cardId];
-    saveDismissed();
-  } else {
-    const pull = (function () {
-      try { return calcPullCost().pullCost; } catch { return 7.65; }
-    })();
-    const des = autoFillDesirability(card, pull).total;
-    const sig = computeSignal(card, pull, des);
-    watchlist.push({
-      id: cardId,
-      name: card.n,
-      set: card.s,
-      lang: card.lang || 'EN',
-      img: getCardImg(card),
-      addedAt: new Date().toISOString(),
-      addedSignal: sig?.signal || 'HOLD',
-      addedScore: sig?.score || 0,
-      addedPriceUSD: getCurrentPrice(card),
-      lastNotifiedSignal: sig?.signal || 'HOLD',
-      lastNotifiedAt: new Date().toISOString(),
-    });
-  }
-  saveWatchlist();
-  updateWatchButton();
-  refreshAlerts();
-}
-
-function updateWatchButton() {
-  const btn = $('watchBtn');
-  if (!btn) return;
-  if (!selectedCard) { btn.style.display = 'none'; return; }
-  btn.style.display = '';
-  const watched = isWatched(selectedCard.i);
-  btn.classList.toggle('is-watching', watched);
-  const label = $('watchBtnLabel');
-  if (label) label.textContent = watched ? 'Watching · tap to stop' : 'Watch this card';
-}
 
 // Recompute current signal for every watched card and surface those that have
 // transitioned into BUY / STRONG BUY territory since they were last seen.
@@ -13154,114 +12774,6 @@ function computeActiveAlerts() {
   return out;
 }
 
-function setupWatchlist() {
-  $('watchBtn')?.addEventListener('click', () => toggleCardInWatchlist());
-  $('alertsToggle')?.addEventListener('click', () => {
-    toggleSidePanel('alertsPanel');
-    if ($('alertsPanel').style.display === 'block') refreshAlerts();
-  });
-  $('alertsClose')?.addEventListener('click', () => { $('alertsPanel').style.display = 'none'; });
-  $('alertsTabActive')?.addEventListener('click', () => switchAlertsTab('active'));
-  $('alertsTabWatching')?.addEventListener('click', () => switchAlertsTab('watching'));
-  $('alertsTabDeals')?.addEventListener('click', () => switchAlertsTab('deals'));
-  // Recompute the badge count every time the panel re-opens, and once at boot
-  // so users see notifications immediately if a card has moved while they
-  // were away.
-  refreshAlerts();
-}
-
-let _alertsTab = 'active';
-function switchAlertsTab(tab) {
-  _alertsTab = tab;
-  $('alertsTabActive')?.classList.toggle('is-active', tab === 'active');
-  $('alertsTabWatching')?.classList.toggle('is-active', tab === 'watching');
-  $('alertsTabDeals')?.classList.toggle('is-active', tab === 'deals');
-  if (tab === 'deals') { renderDealHistory(); return; }
-  renderAlertsList();
-}
-
-function refreshAlerts() {
-  renderAlertsList();
-  updateAlertsBadge();
-}
-
-function updateAlertsBadge() {
-  const alerts = computeActiveAlerts().filter(a => a.triggered && a.dismissedFor !== a.signal);
-  const badge = $('alertsCount');
-  if (!badge) return;
-  if (alerts.length === 0) {
-    badge.style.display = 'none';
-  } else {
-    badge.style.display = 'flex';
-    badge.textContent = String(alerts.length);
-  }
-  const total = $('alertsTotal');
-  if (total) total.textContent = `${alerts.length} active`;
-}
-
-function renderAlertsList() {
-  const list = $('alertsList');
-  if (!list) return;
-  if (watchlist.length === 0) {
-    list.innerHTML = `<div class="portfolio-empty">Nothing on your watchlist yet. Open a card and tap "Watch this card" to start tracking it. You'll see a notification here the moment the model flips it to BUY or STRONG BUY.</div>`;
-    return;
-  }
-  const alerts = computeActiveAlerts();
-  let shown = alerts;
-  if (_alertsTab === 'active') shown = alerts.filter(a => a.triggered && a.dismissedFor !== a.signal);
-  if (shown.length === 0) {
-    list.innerHTML = _alertsTab === 'active'
-      ? `<div class="portfolio-empty">No new alerts. You're watching ${watchlist.length} card${watchlist.length === 1 ? '' : 's'} — switch to "All watched" to review them.</div>`
-      : `<div class="portfolio-empty">Watchlist is empty.</div>`;
-    return;
-  }
-  // Sort active alerts by signal score desc (STRONG BUY first), then price drop
-  shown.sort((a, b) => (b.score - a.score) || (b.priceDropPct - a.priceDropPct));
-
-  list.innerHTML = shown.map(a => {
-    const sigClass = a.signal === 'STRONG BUY' ? 'sig-strong' : a.signal === 'BUY' ? 'sig-buy' : a.signal === 'SELL' ? 'sig-sell' : 'sig-hold';
-    const dropStr = a.priceDropPct > 0 ? `<span class="alert-drop">↓${a.priceDropPct.toFixed(1)}% from added</span>` : '';
-    const trigBits = [];
-    if (a.transitioned) trigBits.push(`Signal flipped <strong>${a.addedSignal}</strong> → <strong>${a.signal}</strong>`);
-    if (a.bigDrop) trigBits.push(`Price down <strong>${a.priceDropPct.toFixed(1)}%</strong>`);
-    if (!trigBits.length) trigBits.push(`Signal: <strong>${a.signal}</strong>`);
-    const reasons = a.reasons.length ? `<div class="alert-reasons">${a.reasons.map(r => `<span>${esc(r)}</span>`).join(' · ')}</div>` : '';
-    return `
-      <div class="alert-item" data-id="${a.id}">
-        ${a.img ? `<img class="alert-item-img" src="${_hiresUrl(a.img)}" alt="" loading="lazy" decoding="async" onerror="_onImgError(this)">` : '<div class="alert-item-img"></div>'}
-        <div class="alert-item-info">
-          <div class="alert-item-name">${esc(a.name)} ${a.lang === 'JP' ? '<span class="lang-pill">🇯🇵 JP</span>' : ''}</div>
-          <div class="alert-item-meta"><span>${esc(a.set)}</span> ${dropStr}</div>
-          <div class="alert-trigger">${trigBits.join(' · ')}</div>
-          ${reasons}
-        </div>
-        <div class="alert-item-actions">
-          <div class="alert-prices">
-            <div class="alert-current">£${a.currentPriceGBP.toFixed(2)}</div>
-            <div class="alert-added">added @ £${usdToGbp(a.addedPriceUSD).toFixed(2)}</div>
-          </div>
-          <div class="alert-signal-badge ${sigClass}">${a.signal}</div>
-          <div class="alert-btns">
-            <button class="alert-mini-btn alert-open" data-id="${a.id}" title="Open card">Open</button>
-            <button class="alert-mini-btn alert-dismiss" data-id="${a.id}" data-signal="${a.signal}" title="Dismiss this alert until the signal changes again">Dismiss</button>
-          </div>
-        </div>
-      </div>`;
-  }).join('');
-
-  list.querySelectorAll('.alert-open').forEach(b => b.addEventListener('click', (e) => {
-    const id = e.currentTarget.dataset.id;
-    selectCard(id);
-    $('alertsPanel').style.display = 'none';
-  }));
-  list.querySelectorAll('.alert-dismiss').forEach(b => b.addEventListener('click', (e) => {
-    const id = e.currentTarget.dataset.id;
-    const signal = e.currentTarget.dataset.signal;
-    dismissedAlerts[id] = signal;
-    saveDismissed();
-    refreshAlerts();
-  }));
-}
 
 // =============================================================
 // Top 50 Ranker · cards-by-grade best 5yr ROI
@@ -13271,110 +12783,6 @@ function renderAlertsList() {
 // PSA 10 price, projects each combo 5 years forward, filters down to cards
 // where the model considers them fair or undervalued (score >= 0), and
 // returns the top 50 by 5yr ROI.
-
-function setupTop50() {
-  $('top50Refresh')?.addEventListener('click', runTop50);
-  $('top50Sort')?.addEventListener('change', () => { if (_lastTop50) renderTop50(_lastTop50); });
-  $('top50Lang')?.addEventListener('change', () => { if (_lastTop50) renderTop50(_lastTop50); });
-}
-
-let _lastTop50 = null;
-
-function runTop50() {
-  if (!cardData || !cardData.cards) return;
-  const btn = $('top50Refresh');
-  if (btn) { btn.disabled = true; btn.textContent = 'Scanning…'; }
-  $('top50Status').textContent = `Scanning ${cardData.cards.length.toLocaleString()} cards across PSA grades…`;
-
-  // Defer to next frame so the status text actually paints.
-  requestAnimationFrame(() => {
-    const candidates = [];
-    const grades = [6, 7, 8, 9, 10];
-    for (const c of cardData.cards) {
-      const psa10 = c.p10 || 0;
-      if (psa10 <= 0) continue; // need a PSA 10 anchor
-      // Pull cost
-      let pullCost = 7.65;
-      if (setsData && setsData[c.sc]) {
-        const set = setsData[c.sc];
-        const rarity = set.rarities?.[c.rc];
-        if (rarity && rarity.pullRate > 0) {
-          const packsPerHit = Math.round(1 / rarity.pullRate);
-          pullCost = (packsPerHit * rarity.count) / 100;
-        }
-      }
-      const des = autoFillDesirability(c, pullCost).total;
-      const sig = computeSignal(c, pullCost, des);
-      // Filter out clear SELL / overpriced cards
-      if (!sig || sig.score < 0) continue;
-
-      let best = null;
-      for (const g of grades) {
-        const todayUSD = estimateGradePrice(c, g, psa10);
-        if (todayUSD < 5) continue; // skip noise / micro-entries
-        const yr5USD = projectGradePrice(c, g, todayUSD, 5);
-        const roi5 = ((yr5USD - todayUSD) / todayUSD) * 100;
-        const upsideUSD = yr5USD - todayUSD;
-        if (!best || roi5 > best.roi5) best = { g, todayUSD, yr5USD, roi5, upsideUSD };
-      }
-      if (!best || best.roi5 < 20) continue; // require non-trivial upside
-
-      candidates.push({
-        card: c,
-        bestGrade: best.g,
-        todayUSD: best.todayUSD,
-        yr5USD: best.yr5USD,
-        roi5: best.roi5,
-        upsideUSD: best.upsideUSD,
-        signal: sig.signal,
-        score: sig.score,
-      });
-    }
-    _lastTop50 = candidates;
-    renderTop50(candidates);
-    if (btn) { btn.disabled = false; btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg> Run scan`; }
-  });
-}
-
-function renderTop50(candidates) {
-  const sortBy = $('top50Sort')?.value || 'roi';
-  const lang = $('top50Lang')?.value || 'all';
-  let rows = candidates.slice();
-  if (lang !== 'all') rows = rows.filter(r => (r.card.lang || 'EN') === lang);
-  if (sortBy === 'roi') rows.sort((a, b) => b.roi5 - a.roi5);
-  else if (sortBy === 'upside') rows.sort((a, b) => b.upsideUSD - a.upsideUSD);
-  else if (sortBy === 'signal') rows.sort((a, b) => (b.score - a.score) || (b.roi5 - a.roi5));
-  else if (sortBy === 'value') rows.sort((a, b) => a.todayUSD - b.todayUSD);
-  rows = rows.slice(0, 50);
-
-  $('top50Status').textContent = candidates.length === 0
-    ? 'No candidates found. Try after live prices load — the ranker needs PSA 10 anchors.'
-    : `Scanned ${candidates.length.toLocaleString()} eligible cards. Showing top ${rows.length} sorted by ${sortBy === 'roi' ? '5yr ROI' : sortBy === 'upside' ? 'absolute upside' : sortBy === 'signal' ? 'signal score' : 'lowest entry price'}.`;
-  const wrap = $('top50Results');
-  if (!wrap) return;
-  if (rows.length === 0) { wrap.style.display = 'none'; return; }
-  wrap.style.display = 'block';
-
-  $('top50TableBody').innerHTML = rows.map((r, i) => {
-    const sigClass = r.signal === 'STRONG BUY' ? 'sig-strong' : r.signal === 'BUY' ? 'sig-buy' : 'sig-hold';
-    return `<tr data-id="${r.card.i}" class="top50-row">
-      <td class="t50-rank">${i + 1}</td>
-      <td class="t50-name">${esc(r.card.n)} ${(r.card.lang || 'EN') === 'JP' ? '<span class="lang-pill">🇯🇵</span>' : ''}</td>
-      <td class="t50-set">${esc(r.card.s || '—')}</td>
-      <td class="t50-grade">PSA ${r.bestGrade}</td>
-      <td class="t50-money">${fmtGBP(r.todayUSD)}</td>
-      <td class="t50-money t50-yr5">${fmtGBP(r.yr5USD)}</td>
-      <td class="t50-roi">+${r.roi5.toFixed(0)}%</td>
-      <td><span class="alert-signal-badge ${sigClass}">${r.signal}</span></td>
-      <td><button class="t50-open" data-id="${r.card.i}">Open</button></td>
-    </tr>`;
-  }).join('');
-
-  document.querySelectorAll('#top50TableBody .t50-open').forEach(b => b.addEventListener('click', (e) => {
-    selectCard(e.currentTarget.dataset.id);
-    document.getElementById('selectedCardSection')?.scrollIntoView({ behavior: 'instant', block: 'start' });
-  }));
-}
 
 // =============================================================
 // Marketplace Scan · eBay UK + eBay US + Cardmarket deep-links
@@ -13605,7 +13013,7 @@ function _renderMktStratInsight() {
   if (!sk) {
     bodyHtml = `<span class="mkt-si-cta">Open the Strategy tab for a full 5yr hold analysis and grading recommendation.</span>`;
   } else if (sk === 'none') {
-    bodyHtml = `<span class="mkt-si-cta">No clear winner in Hold Strategy — hold what you have and watch the price.</span>`;
+    bodyHtml = `<span class="mkt-si-cta">Nothing on this card clears the five-year bar at today's price.</span>`;
   } else {
     const descLine  = _holdWinnerDesc
       ? `<span class="mkt-si-desc">${_esc(_holdWinnerDesc)}</span>` : '';
@@ -13721,7 +13129,7 @@ function renderMarketplaceScan(card, pullCost, desirability) {
           <a class="mkt-chip src-uk"               href="${esc(r.ebayUk)}"     target="_blank" rel="noopener" title="Search eBay UK">UK<span class="mkt-link-go"> \u2197</span></a>
           <a class="mkt-chip src-us"               href="${esc(r.ebayUs)}"     target="_blank" rel="noopener" title="Search eBay US">US<span class="mkt-link-go"> \u2197</span></a>
           <a class="mkt-chip src-cm  mkt-cm-cell"  href="${esc(r.cardmarket)}" target="_blank" rel="noopener" title="Search Cardmarket">CM<span class="mkt-link-go"> \u2197</span></a>
-          <a class="mkt-chip src-tcg mkt-tcg-cell" href="${esc(r.tcgplayer)}"  target="_blank" rel="noopener" title="Search TCGplayer">TCP<span class="mkt-link-go"> \u2197</span></a>
+          <a class="mkt-chip src-tcg mkt-tcg-cell" href="${esc(r.tcgplayer)}"  target="_blank" rel="noopener" title="Search TCGplayer">TCG<span class="mkt-link-go"> \u2197</span></a>
         </div>
         <span class="mkt-grow-hint">${_mktRowHint(r, _holdWinnerKey)}</span>
       </div>
@@ -13729,10 +13137,7 @@ function renderMarketplaceScan(card, pullCost, desirability) {
   }
 
   const topRow = rows[0];
-  $('marketplaceFootnote').innerHTML = `
-    Each search link is pre-filtered to <strong>max price = model fair value</strong>.
-    Cardmarket prices in EUR; UK eBay in GBP. Direct Cardmarket + TCGplayer product links resolve via pokemontcg.io.
-  `;
+  $('marketplaceFootnote').textContent = 'Links open a search capped at the model\u2019s fair value for that grade.';
 
   // Store rows so _renderMktStratInsight can be called from renderHoldStrategy too
   _mktGradeRows = rows;
@@ -13849,7 +13254,7 @@ function updateMktSettingsLabel() {
   if (!lbl) return;
   const url = getMktWorkerUrl();
   const isDefault = url === MKT_WORKER_DEFAULT;
-  lbl.textContent = url ? (isDefault ? 'Live scan: ON' : 'Live scan: ON (custom)') : 'Connect live scan';
+  lbl.textContent = url ? (isDefault ? 'Source' : 'Custom source') : 'Connect live scan';
   $('mktSettingsBtn')?.classList.toggle('is-active', !!url);
 }
 
@@ -14779,7 +14184,7 @@ async function mktAIGrade(btn) {
         const cands = JSON.parse(localStorage.getItem('pkm-grade-candidates-v1') || '[]');
         localStorage.setItem('pkm-grade-candidates-v1', JSON.stringify(cands.filter(c => c.listingUrl !== listingUrl)));
 
-        try { _renderHomeAiGrades(); _renderHomeGradeCandidates(); _renderHomeAcePicks(); } catch {}
+        try { _renderHomeAiGrades(); _renderHomeGradeCandidates(); } catch {}
       }
     }
     if (resultEl) {
@@ -14926,7 +14331,7 @@ async function fetchGradeDeals(card, g, workerUrl, required, fxUsdToGbp, fxEurTo
     return totalShown;
   } catch (e) {
     if (isStale()) return 0;
-    if (status) status.textContent = `Worker error: ${e.message}.`;
+    if (status) status.textContent = 'Could not reach the listing search. Try Refresh in a moment.';
     if (list) list.innerHTML = '';
     if (badge) badge.textContent = '!';
     return 0;
@@ -15021,7 +14426,7 @@ async function fetchLiveDeals(card, opts) {
   if (scanToken !== mktScanToken) return; // newer scan in-flight
   const total = results.reduce((acc, r) => acc + (r.status === 'fulfilled' ? (r.value || 0) : 0), 0);
   const took = Math.round(performance.now() - t0);
-  if (topStatus) topStatus.textContent = `${total} total clean listings across all grades · ${took}ms`;
+  if (topStatus) topStatus.textContent = total ? `${total} listing${total === 1 ? '' : 's'} at fair prices or near` : 'No listings found';
 }
 
 // Hook live-scan into card selection (no-op if URL not set).
@@ -16081,344 +15486,6 @@ function renderHoldCounterpartCompare(card) {
   });
 }
 
-function _renderGradeDonut(container, card, rawEntryUSD, gradeCost, gradingFeeUSD, gradingMaterialsUSD, psa10Price, fx, gradeOutcomes, gradedStrategies, rawProfitUSD, rawRoi) {
-  if (!container || !card || !psa10Price) { if (container) container.style.display = 'none'; return; }
-
-  const rawGBP  = rawEntryUSD * fx;
-  const feeGBP  = (gradingFeeUSD + gradingMaterialsUSD) * fx;
-  const costGBP = gradeCost * fx;
-
-  if (!rawGBP || rawGBP < 1) { container.style.display = 'none'; return; }
-
-  // ---- Prices today ----
-  const psa9MarketUSD     = estimateGradePrice(card, 9, psa10Price);
-  const psa9NetGBP        = psa9MarketUSD * (1 - BUY_SELL_FRICTION) * fx;
-  const psa9NowProfitGBP  = psa9NetGBP - costGBP;
-  const psa10NetGBP       = psa10Price * (1 - BUY_SELL_FRICTION) * fx;
-  const psa10NowProfitGBP = psa10NetGBP - costGBP;
-  const isProfitable9     = psa9NowProfitGBP >= 0;
-  const isProfitable10    = psa10NowProfitGBP >= 0;
-
-  // ---- Gem rate ----
-  const gemRatePct = Math.round(((typeof card.g === 'number' && card.g > 0) ? card.g : 0.2) * 100);
-  const GEM_THRESHOLD = 15; // below this grading is too risky
-
-  // ---- 5yr projections ----
-  const o9  = gradeOutcomes?.find(o => o.grade === 9);
-  const o10 = gradeOutcomes?.find(o => o.grade === 10);
-  const rg9ProfitGBP  = (o9?.profitUSD  ?? 0) * fx;
-  const rg9ROI        = o9?.roi  ?? 0;
-  const rg10ProfitGBP = (o10?.profitUSD ?? 0) * fx;
-  const rg10ROI       = o10?.roi ?? 0;
-
-  const bg9  = gradedStrategies?.find(s => s.grade === 9);
-  const bg10 = gradedStrategies?.find(s => s.grade === 10);
-  const bg9EntryGBP   = bg9  ? bg9.today   * fx : 0;
-  const bg9ProfitGBP  = bg9  ? bg9.profit  * fx : 0;
-  const bg9ROI        = bg9  ? bg9.roi     : 0;
-  const bg10EntryGBP  = bg10 ? bg10.today  * fx : 0;
-  const bg10ProfitGBP = bg10 ? bg10.profit * fx : 0;
-  const bg10ROI       = bg10 ? bg10.roi    : 0;
-
-  // Raw hold 5yr
-  const rawHoldProfitGBP = (rawProfitUSD ?? 0) * fx;
-  const rawHoldROI       = rawRoi ?? 0;
-
-  // ---- Budget ----
-  const budgetGBP   = getMaxBudgetGBP();
-  const hasBudget   = budgetGBP < 99000;
-  const overBudget  = v => hasBudget && v > budgetGBP;
-  const budgetNote  = v => hasBudget ? (v <= budgetGBP
-    ? `<span class="hgd-budget-ok">within budget</span>`
-    : `<span class="hgd-budget-warn">over budget (£${Math.round(budgetGBP)} max)</span>`) : '';
-
-  // ---- Scenario detection ----
-  const gradingViable = isProfitable9 && gemRatePct >= GEM_THRESHOLD;
-  const psa10Only     = !isProfitable9 && isProfitable10 && gemRatePct >= GEM_THRESHOLD;
-  // RAW_HOLD_BEST: low gem rate OR neither PSA 9 nor 10 profitable today
-  const rawHoldBest   = !gradingViable && !psa10Only;
-
-  // ---- Helpers ----
-  const fmtS  = v => v >= 1000 ? `£${(v / 1000).toFixed(1)}k` : `£${Math.round(v)}`;
-  const fmtPL = v => `${v >= 0 ? '+' : ''}${fmtGBPDirect(v)}`;
-  const clsPL = v => v >= 0 ? 'hgd-pos' : 'hgd-neg';
-  const roiClr = v => v >= 0 ? '#3dd68c' : '#ff6b6b';
-
-  // Shared arc generator
-  const _arcs = (segs, cx, cy, r, sw) => {
-    const C = 2 * Math.PI * r;
-    const GAP = 4;
-    const avail = C - segs.length * GAP;
-    const gapDeg = (GAP / C) * 360;
-    let html = '', rot = -90 + gapDeg / 2;
-    for (const s of segs) {
-      const arcLen = s.frac * avail;
-      const arcDeg = (arcLen / C) * 360;
-      if (arcLen > 0.5) {
-        html += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${s.c}" stroke-width="${sw}" stroke-dasharray="${arcLen.toFixed(1)} ${(C - arcLen).toFixed(1)}" transform="rotate(${rot.toFixed(1)},${cx},${cy})"/>`;
-      }
-      rot += arcDeg + gapDeg;
-    }
-    return html;
-  };
-
-  // Single big donut builder (used for GRADE_PATH single-win and PSA10_ONLY)
-  const _singleDonut = (anchorNetGBP, centreLabel1, centreLabel2, seg1v, seg2v, seg3v, profitPositive) => {
-    const cx = 110, cy = 100, r = 68, sw = 24;
-    const C = 2 * Math.PI * r;
-    const GAP = 4, avail = C - 3 * GAP;
-    const dTotal = Math.max(anchorNetGBP, 1);
-    const s1 = (Math.min(seg1v, dTotal) / dTotal) * avail;
-    const s2 = (Math.min(seg2v, Math.max(0, dTotal - seg1v)) / dTotal) * avail;
-    const s3 = (Math.max(0, seg3v) / dTotal) * avail;
-    const gapDeg = (GAP / C) * 360;
-    const s1deg = (s1 / C) * 360, s2deg = (s2 / C) * 360;
-    const rot1 = -90 + gapDeg / 2, rot2 = rot1 + s1deg + gapDeg, rot3 = rot2 + s2deg + gapDeg;
-    const toXY = (deg, rad) => { const rd = (deg - 90) * Math.PI / 180; return [cx + rad * Math.cos(rd), cy + rad * Math.sin(rd)]; };
-    const lr = r + sw / 2 + 14;
-    const [lx1, ly1] = toXY((rot1 + 90) + s1deg / 2, lr);
-    const [lx2, ly2] = toXY((rot2 + 90) + s2deg / 2, lr);
-    const [lx3, ly3] = toXY((rot3 + 90) + ((s3 / C) * 360) / 2, lr);
-    const ta = x => x < cx - 8 ? 'end' : x > cx + 8 ? 'start' : 'middle';
-    const profit = seg3v;
-    const centreCol = profitPositive ? '#3dd68c' : '#ff6b6b';
-    const centreVal = profitPositive ? `+${fmtGBPDirect(profit)}` : fmtGBPDirect(profit);
-    return `<svg class="hgd-svg" viewBox="0 0 220 200" xmlns="http://www.w3.org/2000/svg">
-      <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--surface2,#333)" stroke-width="${sw}"/>
-      ${s1 > 1 ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#6cb8ff" stroke-width="${sw}" stroke-dasharray="${s1.toFixed(2)} ${(C-s1).toFixed(2)}" transform="rotate(${rot1.toFixed(2)},${cx},${cy})"/>` : ''}
-      ${s2 > 1 ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#666" stroke-width="${sw}" stroke-dasharray="${s2.toFixed(2)} ${(C-s2).toFixed(2)}" transform="rotate(${rot2.toFixed(2)},${cx},${cy})"/>` : ''}
-      ${s3 > 1 ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#3dd68c" stroke-width="${sw}" stroke-dasharray="${s3.toFixed(2)} ${(C-s3).toFixed(2)}" transform="rotate(${rot3.toFixed(2)},${cx},${cy})"/>` : ''}
-      <text x="${cx}" y="${cy - 9}" text-anchor="middle" class="hgd-cval" style="fill:${centreCol}">${centreVal}</text>
-      <text x="${cx}" y="${cy + 6}" text-anchor="middle" class="hgd-clbl">${centreLabel1}</text>
-      <text x="${cx}" y="${cy + 18}" text-anchor="middle" class="hgd-clbl">${centreLabel2}</text>
-      ${s1 > 24 ? `<text x="${lx1.toFixed(1)}" y="${(ly1+4).toFixed(1)}" text-anchor="${ta(lx1)}" class="hgd-arc-lbl">${fmtS(seg1v)}</text>` : ''}
-      ${s2 > 24 ? `<text x="${lx2.toFixed(1)}" y="${(ly2+4).toFixed(1)}" text-anchor="${ta(lx2)}" class="hgd-arc-lbl">${fmtS(seg2v)}</text>` : ''}
-      ${s3 > 24 ? `<text x="${lx3.toFixed(1)}" y="${(ly3+4).toFixed(1)}" text-anchor="${ta(lx3)}" class="hgd-arc-lbl">${fmtS(Math.abs(seg3v))}</text>` : ''}
-    </svg>`;
-  };
-
-  // Mini-donut builder
-  const _miniSvg = (segs, roiVal) => `<svg class="hgd-mini-svg" viewBox="0 0 140 120" xmlns="http://www.w3.org/2000/svg">
-    <circle cx="70" cy="58" r="40" fill="none" stroke="var(--surface2,#333)" stroke-width="13"/>
-    ${_arcs(segs, 70, 58, 40, 13)}
-    <text x="70" y="53" text-anchor="middle" style="font-size:13px;font-weight:700;fill:${roiClr(roiVal)};font-family:'JetBrains Mono',monospace">${roiVal >= 0 ? '+' : ''}${roiVal.toFixed(0)}%</text>
-    <text x="70" y="65" text-anchor="middle" class="hgd-clbl">5YR ROI</text>
-  </svg>`;
-
-  let donutHtml, titleText, subtitleText, legendHtml, serviceLabel, winnerTag, winnerCls, verdictText, verdictCls;
-
-  // ================================================================
-  // SCENARIO A — GRADE_PATH: PSA 9 profitable today + gem rate OK
-  // ================================================================
-  if (gradingViable) {
-    serviceLabel = 'PSA Grading · Min. Grade PSA 9';
-    const diff9 = rg9ROI - bg9ROI;
-    const useDual = Math.abs(diff9) < 10;
-
-    winnerTag = diff9 >= 5 ? 'BUY RAW + GRADE WINS' : diff9 <= -5 ? 'BUY GRADED WINS' : 'COMPARABLE';
-    winnerCls = diff9 >= 5 ? 'hgd-winner-grade' : diff9 <= -5 ? 'hgd-winner-buy' : 'hgd-winner-tie';
-
-    if (isProfitable9) {
-      verdictText = `PSA 9 floor profitable today — grading makes sense on fundamentals`;
-      verdictCls  = 'hgd-verdict-ok';
-    } else {
-      verdictText = `PSA 9 falls £${Math.round(Math.abs(psa9NowProfitGBP))} short today — profitable only at PSA 10 (${gemRatePct}% gem rate)`;
-      verdictCls  = 'hgd-verdict-warn';
-    }
-
-    if (useDual) {
-      titleText    = diff9 > 0 ? 'Close Call — Grade Gives a Slight Edge'
-        : diff9 < 0 ? 'Close Call — Buying Graded Slightly Ahead' : 'Dead Heat — Either Path Works';
-      subtitleText = 'Returns within 10pts — both paths side by side (5yr projection).';
-
-      const lTotal = Math.max(costGBP + Math.max(0, rg9ProfitGBP), costGBP + 1);
-      const rTotal = Math.max(bg9EntryGBP + Math.max(0, bg9ProfitGBP), bg9EntryGBP + 1);
-
-      const lBudgetRow = hasBudget ? `<div class="hgd-mini-stat"><span>Budget</span><span>${budgetNote(costGBP)}</span></div>` : '';
-      const rBudgetRow = hasBudget ? `<div class="hgd-mini-stat"><span>Budget</span><span>${budgetNote(bg9EntryGBP)}</span></div>` : '';
-
-      donutHtml = `<div class="hgd-dual-wrap">
-        <div class="hgd-mini-col">
-          <div class="hgd-mini-head">Buy Raw + Grade</div>
-          <div class="hgd-mini-sub">Raw card + PSA fee</div>
-          ${_miniSvg([{ frac: rawGBP/lTotal, c:'#6cb8ff' },{ frac: feeGBP/lTotal, c:'#666' },{ frac: Math.max(0,rg9ProfitGBP)/lTotal, c:'#3dd68c' }], rg9ROI)}
-          <div class="hgd-mini-stat"><span>Entry</span><span>${fmtGBPDirect(costGBP)}</span></div>
-          <div class="hgd-mini-stat"><span>5yr P&amp;L</span><span class="${clsPL(rg9ProfitGBP)}">${fmtPL(rg9ProfitGBP)}</span></div>
-          <div class="hgd-mini-stat"><span>PSA 9 today</span><span class="${clsPL(psa9NowProfitGBP)}">${fmtPL(psa9NowProfitGBP)}</span></div>
-          ${lBudgetRow}
-        </div>
-        <div class="hgd-mini-col">
-          <div class="hgd-mini-head">Buy PSA 9 Slab</div>
-          <div class="hgd-mini-sub">eBay incl. UK shipping</div>
-          ${_miniSvg([{ frac: bg9EntryGBP/rTotal, c:'#6cb8ff' },{ frac: Math.max(0,bg9ProfitGBP)/rTotal, c:'#3dd68c' }], bg9ROI)}
-          <div class="hgd-mini-stat"><span>Entry</span><span>${fmtGBPDirect(bg9EntryGBP)}</span></div>
-          <div class="hgd-mini-stat"><span>5yr P&amp;L</span><span class="${clsPL(bg9ProfitGBP)}">${fmtPL(bg9ProfitGBP)}</span></div>
-          <div class="hgd-mini-stat"><span>No wait</span><span class="hgd-muted">Skip queue</span></div>
-          ${rBudgetRow}
-        </div>
-      </div>`;
-
-      legendHtml = `<div class="hgd-legend">
-        <span class="hgd-leg-dot" style="background:#3dd68c"></span><span class="hgd-leg-lbl">5yr Profit</span>
-        <span class="hgd-leg-dot" style="background:#666"></span><span class="hgd-leg-lbl">Grading Fee</span>
-        <span class="hgd-leg-dot" style="background:#6cb8ff"></span><span class="hgd-leg-lbl">Entry Cost</span>
-      </div>`;
-    } else {
-      titleText = diff9 >= 20 ? 'Grade It Yourself — Clearly Better 5yr Return'
-        : diff9 >= 5  ? 'Slight Edge: Buy Raw + Grade'
-        : diff9 >= -5 ? 'Grade vs Buy: Similar Returns'
-        : diff9 >= -20 ? 'Buy Graded Slightly Better'
-        : 'Skip the Queue — Buy Already Graded';
-      subtitleText = 'PSA 9 is the minimum acceptable grade — ring shows if all-in cost is covered today.';
-
-      const profit9today = isProfitable9 ? psa9NowProfitGBP : psa9NowProfitGBP;
-      donutHtml = _singleDonut(psa9NetGBP, 'AT PSA 9', 'TODAY', rawGBP, feeGBP, profit9today, isProfitable9);
-      legendHtml = `<div class="hgd-legend">
-        <span class="hgd-leg-dot" style="background:#3dd68c"></span><span class="hgd-leg-lbl">PSA 9 Profit</span>
-        <span class="hgd-leg-dot" style="background:#666"></span><span class="hgd-leg-lbl">Grading Cost</span>
-        <span class="hgd-leg-dot" style="background:#6cb8ff"></span><span class="hgd-leg-lbl">Raw Card Cost</span>
-      </div>`;
-    }
-
-  // ================================================================
-  // SCENARIO B — PSA10_ONLY: only PSA 10 profitable today, gem rate OK
-  // ================================================================
-  } else if (psa10Only) {
-    serviceLabel = 'PSA Grading · Target Grade PSA 10';
-
-    const diff10 = rg10ROI - bg10ROI;
-    winnerTag = diff10 >= 5 ? 'GRADE FOR PSA 10' : diff10 <= -5 ? 'BUY PSA 10 SLAB' : 'COMPARABLE';
-    winnerCls = diff10 >= 5 ? 'hgd-winner-grade' : diff10 <= -5 ? 'hgd-winner-buy' : 'hgd-winner-tie';
-
-    titleText    = `PSA 10 Is the Only Profitable Grade — ${gemRatePct}% Gem Rate`;
-    subtitleText = `PSA 9 is underwater today (${fmtPL(psa9NowProfitGBP)}). You need a gem to profit — ring shows if all-in cost is covered at PSA 10.`;
-
-    verdictText = `PSA 9 falls £${Math.round(Math.abs(psa9NowProfitGBP))} short — PSA 10 nets ${fmtPL(psa10NowProfitGBP)} today at ${gemRatePct}% gem rate`;
-    verdictCls  = 'hgd-verdict-warn';
-
-    // Single donut anchored to PSA 10 today
-    const p10profit = psa10NowProfitGBP;
-    donutHtml = _singleDonut(psa10NetGBP, 'AT PSA 10', 'TODAY', rawGBP, feeGBP, p10profit, isProfitable10);
-    legendHtml = `<div class="hgd-legend">
-      <span class="hgd-leg-dot" style="background:#3dd68c"></span><span class="hgd-leg-lbl">PSA 10 Profit</span>
-      <span class="hgd-leg-dot" style="background:#666"></span><span class="hgd-leg-lbl">Grading Cost</span>
-      <span class="hgd-leg-dot" style="background:#6cb8ff"></span><span class="hgd-leg-lbl">Raw Card Cost</span>
-    </div>`;
-
-  // ================================================================
-  // SCENARIO C — RAW_HOLD_BEST: low gem rate or nothing profitable graded
-  // ================================================================
-  } else {
-    serviceLabel = 'Grading Risk Assessment';
-
-    // Pick best graded buy option for comparison (higher 5yr ROI)
-    const bestBuy = (bg10ROI >= bg9ROI && bg10EntryGBP > 0) ? { entry: bg10EntryGBP, profit: bg10ProfitGBP, roi: bg10ROI, grade: 10 }
-      : bg9EntryGBP > 0 ? { entry: bg9EntryGBP, profit: bg9ProfitGBP, roi: bg9ROI, grade: 9 }
-      : null;
-
-    const rawWins = !bestBuy || rawHoldROI >= (bestBuy?.roi ?? 0);
-    winnerTag = rawWins ? 'HOLD RAW WINS' : `BUY PSA ${bestBuy?.grade ?? 9} SLAB`;
-    winnerCls = rawWins ? 'hgd-winner-grade' : 'hgd-winner-buy';
-
-    if (gemRatePct < GEM_THRESHOLD) {
-      titleText    = `Low Gem Rate (${gemRatePct}%) — Grading Is Too Risky`;
-      subtitleText = 'With less than 1-in-7 cards hitting PSA 10, the expected value of grading is against you. Compare holding raw vs buying a graded slab instead.';
-      verdictText  = `Only ${gemRatePct}% gem rate — grading cost risk outweighs the upside. Hold raw or buy already graded.`;
-      verdictCls   = 'hgd-verdict-bad';
-    } else {
-      titleText    = 'Neither PSA 9 nor PSA 10 Profitable Today';
-      subtitleText = 'Grading makes this a long-term hold thesis only. Raw hold vs buying graded shows which 5yr path makes more sense.';
-      verdictText  = `PSA 9 (${fmtPL(psa9NowProfitGBP)}) and PSA 10 (${fmtPL(psa10NowProfitGBP)}) both underwater today — this is a 5yr thesis.`;
-      verdictCls   = 'hgd-verdict-bad';
-    }
-
-    const rawTotal = Math.max(rawGBP + Math.max(0, rawHoldProfitGBP), rawGBP + 1);
-    const rawSegs  = [{ frac: rawGBP/rawTotal, c:'#6cb8ff' },{ frac: Math.max(0,rawHoldProfitGBP)/rawTotal, c:'#3dd68c' }];
-
-    if (bestBuy) {
-      const bgTotal = Math.max(bestBuy.entry + Math.max(0, bestBuy.profit), bestBuy.entry + 1);
-      const bgSegs  = [{ frac: bestBuy.entry/bgTotal, c:'#6cb8ff' },{ frac: Math.max(0,bestBuy.profit)/bgTotal, c:'#3dd68c' }];
-
-      const lBudgetRow = hasBudget ? `<div class="hgd-mini-stat"><span>Budget</span><span>${budgetNote(rawGBP)}</span></div>` : '';
-      const rBudgetRow = hasBudget ? `<div class="hgd-mini-stat"><span>Budget</span><span>${budgetNote(bestBuy.entry)}</span></div>` : '';
-
-      donutHtml = `<div class="hgd-dual-wrap">
-        <div class="hgd-mini-col">
-          <div class="hgd-mini-head">Buy Raw + Hold</div>
-          <div class="hgd-mini-sub">No grading, hold unslabbed</div>
-          ${_miniSvg(rawSegs, rawHoldROI)}
-          <div class="hgd-mini-stat"><span>Entry</span><span>${fmtGBPDirect(rawGBP)}</span></div>
-          <div class="hgd-mini-stat"><span>5yr P&amp;L</span><span class="${clsPL(rawHoldProfitGBP)}">${fmtPL(rawHoldProfitGBP)}</span></div>
-          <div class="hgd-mini-stat"><span>No fee</span><span class="hgd-muted">No grading risk</span></div>
-          ${lBudgetRow}
-        </div>
-        <div class="hgd-mini-col">
-          <div class="hgd-mini-head">Buy PSA ${bestBuy.grade} Slab</div>
-          <div class="hgd-mini-sub">eBay incl. UK shipping</div>
-          ${_miniSvg(bgSegs, bestBuy.roi)}
-          <div class="hgd-mini-stat"><span>Entry</span><span>${fmtGBPDirect(bestBuy.entry)}</span></div>
-          <div class="hgd-mini-stat"><span>5yr P&amp;L</span><span class="${clsPL(bestBuy.profit)}">${fmtPL(bestBuy.profit)}</span></div>
-          <div class="hgd-mini-stat"><span>No wait</span><span class="hgd-muted">Skip grading queue</span></div>
-          ${rBudgetRow}
-        </div>
-      </div>`;
-    } else {
-      // No graded data — single raw hold donut
-      const rawTotal2 = Math.max(rawGBP + Math.max(0, rawHoldProfitGBP), rawGBP + 1);
-      const p10 = rawHoldProfitGBP;
-      donutHtml = _singleDonut(rawTotal2, '5YR RAW', 'HOLD', rawGBP, 0, p10, rawHoldProfitGBP >= 0);
-    }
-
-    legendHtml = `<div class="hgd-legend">
-      <span class="hgd-leg-dot" style="background:#3dd68c"></span><span class="hgd-leg-lbl">5yr Profit</span>
-      <span class="hgd-leg-dot" style="background:#6cb8ff"></span><span class="hgd-leg-lbl">Entry Cost</span>
-    </div>`;
-  }
-
-  // ---- Comparison table (always shown) ----
-  const clsOB = v => overBudget(v) ? ' hgd-over-budget' : '';
-  const budgetRowGrade = hasBudget ? `<div class="hgd-stat-row"><span class="hgd-stat-lbl">Budget</span><span class="hgd-stat-val">${budgetNote(costGBP)}</span></div>` : '';
-  const budgetRowBg9   = hasBudget ? `<div class="hgd-stat-row"><span class="hgd-stat-lbl">Budget</span><span class="hgd-stat-val">${budgetNote(bg9EntryGBP)}</span></div>` : '';
-  const budgetRowBg10  = hasBudget ? `<div class="hgd-stat-row"><span class="hgd-stat-lbl">Budget</span><span class="hgd-stat-val">${budgetNote(bg10EntryGBP)}</span></div>` : '';
-
-  container.style.display = '';
-  container.innerHTML = `
-    <div class="hgd-service-row">
-      <span class="hgd-service-lbl">${serviceLabel}</span>
-      <span class="hgd-badge ${winnerCls}">${winnerTag}</span>
-    </div>
-    <div class="hgd-title">${titleText}</div>
-    <div class="hgd-sub">${subtitleText}</div>
-    ${donutHtml}
-    <div class="hgd-verdict ${verdictCls}">${verdictText}</div>
-    ${legendHtml}
-    <div class="hgd-compare-wrap">
-      <div class="hgd-compare-col">
-        <div class="hgd-col-head">Buy Raw + Grade</div>
-        <div class="hgd-col-sub">You source raw, pay PSA fee</div>
-        <div class="hgd-stat-row"><span class="hgd-stat-lbl">Entry cost</span><span class="hgd-stat-val${clsOB(costGBP)}">${fmtGBPDirect(costGBP)}</span></div>
-        <div class="hgd-stat-row"><span class="hgd-stat-lbl">PSA 9 today</span><span class="hgd-stat-val ${clsPL(psa9NowProfitGBP)}">${fmtPL(psa9NowProfitGBP)}</span></div>
-        <div class="hgd-stat-row"><span class="hgd-stat-lbl">PSA 10 today</span><span class="hgd-stat-val ${clsPL(psa10NowProfitGBP)}">${fmtPL(psa10NowProfitGBP)}</span></div>
-        <div class="hgd-stat-row"><span class="hgd-stat-lbl">Gem rate</span><span class="hgd-stat-val ${gemRatePct < GEM_THRESHOLD ? 'hgd-neg' : ''}">${gemRatePct}%</span></div>
-        <div class="hgd-stat-row"><span class="hgd-stat-lbl">PSA 9 · 5yr</span><span class="hgd-stat-val ${clsPL(rg9ProfitGBP)}">${fmtPL(rg9ProfitGBP)} <span class="hgd-roi">${rg9ROI >= 0 ? '+' : ''}${rg9ROI.toFixed(0)}%</span></span></div>
-        <div class="hgd-stat-row"><span class="hgd-stat-lbl">PSA 10 · 5yr</span><span class="hgd-stat-val ${clsPL(rg10ProfitGBP)}">${fmtPL(rg10ProfitGBP)} <span class="hgd-roi">${rg10ROI >= 0 ? '+' : ''}${rg10ROI.toFixed(0)}%</span></span></div>
-        ${budgetRowGrade}
-      </div>
-      <div class="hgd-divider"></div>
-      <div class="hgd-compare-col">
-        <div class="hgd-col-head">Buy Already Graded</div>
-        <div class="hgd-col-sub">eBay slab incl. UK shipping</div>
-        <div class="hgd-stat-row"><span class="hgd-stat-lbl">Hold raw · 5yr</span><span class="hgd-stat-val ${clsPL(rawHoldProfitGBP)}">${fmtPL(rawHoldProfitGBP)} <span class="hgd-roi">${rawHoldROI >= 0 ? '+' : ''}${rawHoldROI.toFixed(0)}%</span></span></div>
-        <div class="hgd-stat-row"><span class="hgd-stat-lbl">PSA 9 entry</span><span class="hgd-stat-val${clsOB(bg9EntryGBP)}">${bg9EntryGBP > 0 ? fmtGBPDirect(bg9EntryGBP) : '—'}</span></div>
-        <div class="hgd-stat-row"><span class="hgd-stat-lbl">PSA 9 · 5yr</span><span class="hgd-stat-val ${clsPL(bg9ProfitGBP)}">${bg9EntryGBP > 0 ? fmtPL(bg9ProfitGBP) + ` <span class="hgd-roi">${bg9ROI >= 0 ? '+' : ''}${bg9ROI.toFixed(0)}%</span>` : '—'}</span></div>
-        <div class="hgd-stat-row"><span class="hgd-stat-lbl">PSA 10 entry</span><span class="hgd-stat-val${clsOB(bg10EntryGBP)}">${bg10EntryGBP > 0 ? fmtGBPDirect(bg10EntryGBP) : '—'}</span></div>
-        <div class="hgd-stat-row"><span class="hgd-stat-lbl">PSA 10 · 5yr</span><span class="hgd-stat-val ${clsPL(bg10ProfitGBP)}">${bg10EntryGBP > 0 ? fmtPL(bg10ProfitGBP) + ` <span class="hgd-roi">${bg10ROI >= 0 ? '+' : ''}${bg10ROI.toFixed(0)}%</span>` : '—'}</span></div>
-        ${budgetRowBg9}
-      </div>
-    </div>
-  `;
-}
-
 function renderHoldStrategy(card) {
   const section = $('holdStrategySection');
   if (!section || !card) return;
@@ -16491,16 +15558,6 @@ function renderHoldStrategy(card) {
   // its UI state reflects the current localStorage prefs. Cheap to call every
   // render — it wires event listeners exactly once via a flag.
   if (typeof initHoldStrategyServicePicker === 'function') initHoldStrategyServicePicker(card);
-
-  const titleEl = $('holdHeadingTitle');
-  const descEl  = $('holdHeadingDesc');
-  if (titleEl) {
-    const badgeHtml = '<span class="anchor-badge" id="holdAnchorBadge" style="display:none" title="PSA 10 anchor estimated from raw market">EST. PSA 10</span>';
-    titleEl.innerHTML = 'Hold Strategy \u00b7 All Options ' + badgeHtml;
-  }
-  if (descEl) {
-    descEl.textContent = 'Which version of this card is the best 5-year hold? Compares raw hold, PSA grading, ACE slabbing, and buying already-graded PSA 1\u201310 \u2014 one recommendation across all options.';
-  }
 
   // EN ↔ JP side-by-side: only rendered if the selected card has a
   // counterpart. Drawn above the strategy grid so the language verdict is
@@ -16856,6 +15913,7 @@ function renderHoldStrategy(card) {
   // the same screen. Reading the rendered figures is the only way the two
   // cannot drift; recomputing "with the same helper" was not enough.
   _renderedStrategies = {
+    medals: null,             // filled in once the picks below are made
     cardId: card.i,
     variant: (typeof _activePrintVariant !== 'undefined') ? _activePrintVariant : 'unlimited',
     strategies,
@@ -16974,6 +16032,8 @@ function renderHoldStrategy(card) {
     maxBudgetGBP: _ltpBudget, fx,
     opts: { card, gradeOutcomes, variant: (_holdVariantEligible ? _holdStratVariant : 'unlimited') },
   });
+  _renderedStrategies.medals = medals;
+  if (selectedCard && selectedCard.i === card.i) { try { renderCardDecision(card); } catch (e) { console.error(e); } }
 
   const winner = overallWinner; // used for recommendation copy below
   // Store winner key so updateSignal can stay in sync regardless of call order.
@@ -17168,36 +16228,8 @@ function renderHoldStrategy(card) {
       </div>
     `;
   }
-  // Render the comparison grid.
   const grid = $('holdGrid');
   const _maxBudgetGBP = getMaxBudgetGBP();
-  // Collapse PSA grades below the recommended grade to keep the grid clean.
-  // If bestLongTermPick is PSA N, hide PSA 1…N-1. Otherwise hide PSA 1–6 (show 7–10).
-  const _ltpGradeNum = (bestLongTermPick && bestLongTermPick.key.startsWith('psa'))
-    ? parseInt(bestLongTermPick.key.replace('psa', ''))
-    : 6;
-  const _hiddenGradeNums = new Set([1, 2, 3, 4, 5].filter(g => g < _ltpGradeNum));
-
-  // ---- Stats header bar ----
-  const _bestROI   = bestLongTermPick ? bestLongTermPick.roi : null;
-  const _rawEntGBP = rawEntryUSD * fx;
-  const _fmtStat   = v => v >= 1000 ? `£${(v/1000).toFixed(1)}k` : `£${Math.round(v)}`;
-
-  const statsBar = `<div class="hold-stats-bar">
-    <div class="hold-stat-col">
-      <div class="hold-stat-lbl">Raw Entry</div>
-      <div class="hold-stat-val">${_fmtStat(_rawEntGBP)}</div>
-    </div>
-    <div class="hold-stat-col">
-      <div class="hold-stat-lbl">PSA Fee</div>
-      <div class="hold-stat-val">${_fmtStat(gradingFeeGBP)}</div>
-    </div>
-    <div class="hold-stat-col">
-      <div class="hold-stat-lbl">Best ROI</div>
-      <div class="hold-stat-val ${_bestROI != null && _bestROI >= 0 ? 'hold-pos' : 'hold-neg'}">${_bestROI != null ? (_bestROI >= 0 ? '+' : '') + _bestROI.toFixed(1) + '%' : '—'}</div>
-    </div>
-  </div>
-  <div class="hold-opps-label">STRATEGIES · 5YR OUTLOOK${_holdVariantEligible && _holdStratVariant !== 'unlimited' ? ` · ${_holdStratVariant === '1sted' ? '1st Edition' : 'Shadowless'}` : ''}</div>`;
 
   // ---- Variant price comparison (1st Edition / Shadowless vs Unlimited) ----
   // Computed here so both the UI block and the AI setTimeout can use the same values.
@@ -17289,190 +16321,68 @@ function renderHoldStrategy(card) {
     // is often the cheapest print rather than the best one.
     const bestPrint = vcands[0] || null;
     const bestRoi   = vcands.reduce((b, v) => (v.roi != null && (b.roi == null || v.roi > b.roi)) ? v : b, vcands[0]);
-    const _va = roi => roi >= 5 ? '↗' : roi >= -5 ? '→' : '↘';
-    const _vc = roi => roi >= 5 ? 'hold-pos' : roi >= -5 ? 'hold-flat' : 'hold-neg';
-    variantBlock = `<div class="hold-opps-label hold-variant-label">VARIANT · PSA 10 <span class="hold-variant-hint">tap to switch</span></div>
-<div class="hold-variant-cmp">${vcands.map(v => {
-  const isActive   = v.key === _holdStratVariant;
-  const isBest     = v === bestPrint;
-  const leadsOnRoi = v === bestRoi && bestRoi !== bestPrint;
-  return `<button class="hold-variant-row${isActive ? ' hold-variant-active' : ''}${isBest ? ' hold-variant-best' : ''}" data-hold-variant="${v.key}">
-    <div class="hold-variant-left">
-      <span class="hold-variant-name">${v.name}</span>
-      ${isBest ? '<span class="hold-variant-badge" title="The best print of this card. 1st Edition, then Shadowless, then Unlimited — a property of the print run, not of the projection.">★ Best print</span>' : ''}
-      ${leadsOnRoi ? '<span class="hold-variant-badge hold-variant-badge-roi" title="Highest modelled 5-year return of the prints priced here. That is usually the cheapest print, not the best one.">Top ROI</span>' : ''}
-      ${isActive ? '<span class="hold-variant-badge hold-variant-badge-active">✓ Viewing</span>' : ''}
-      ${v.overridden ? '<span class="hold-variant-badge hold-variant-badge-ovr">your price</span>' : ''}
-    </div>
-    <div class="hold-variant-right">
-      <span class="hold-variant-price">${fmtGBPDirect(v.gbp)}</span>
-      <span class="hold-variant-roi ${_vc(v.roi)}">${_va(v.roi)} ${v.roi >= 0 ? '+' : ''}${v.roi}%</span>
-      <span class="hold-variant-5yr">5yr ${fmtGBPDirect(v.yr5)}</span>
-    </div>
-  </button>`;
-}).join('')}
-</div>`;
+    variantBlock = `<table class="ladder routes prints"><thead><tr><th>Print, at PSA 10</th><th>Price</th><th class="if-open">In 5 years</th><th>Return</th></tr></thead><tbody>${vcands.map(v => {
+      const on = v.key === _holdStratVariant;
+      return `<tr class="${on ? 'is-sel' : ''}" data-hold-variant="${v.key}" tabindex="0">
+        <td><span class="ladder-g">${v.name}</span>${v === bestPrint && vcands.length > 1 ? '<span class="medal" title="The better print to own: 1st Edition, then Shadowless, then Unlimited.">Best print</span>' : ''}${
+          v === bestRoi && bestRoi !== bestPrint ? '<span class="medal" title="Highest modelled five-year return of the prints priced here. Often the cheapest print, not the best one.">Top return</span>' : ''}${
+          v.overridden ? '<span class="rt-tag">Your price</span>' : ''}</td>
+        <td>${fmtShort(v.gbp)}</td><td class="if-open">${fmtShort(v.yr5)}</td>
+        <td class="${v.roi > 0 ? 'is-up' : v.roi < 0 ? 'is-down' : ''}">${_signPct(Math.min(999, v.roi))}</td></tr>`;
+    }).join('')}</tbody></table>`;
   }
 
-  // ---- Strategy rows ----
-  const _roiArrow  = roi => roi >= 5 ? '↗' : roi >= -5 ? '→' : '↘';
-  const _roiArrCls = roi => roi >= 5 ? 'hold-pos' : roi >= -5 ? 'hold-flat' : 'hold-neg';
+  // ---------- Every way in, one row each ----------
+  // Grades nobody has sold are named underneath rather than priced: the old
+  // figure was the PSA 10 price times a fixed ratio, which reads like a real one.
+  const _routes = strategies.filter(s => !s.na), _sold = _routes.filter(s => !s.estimated), _unsold = _routes.filter(s => s.estimated);
+  const _medalOf = s => ['gold', 'silver', 'bronze'].find(m => medals[m] && medals[m].key === s.key);
+  const _medalWhy = {
+    gold: medals.clearsBar ? 'The best buy on this card, and it clears the five-year opportunity-cost bar.'
+      : 'The best way into this card. Nothing here clears the five-year opportunity-cost bar, so it is the best of the options, not an investment case.',
+    silver: (medals.silver && medals.gold && medals.silver.today > medals.gold.today)
+      ? 'Dearer than the best buy, but it still holds a return worth knowing about.' : 'The next best route if the best buy is not on the market at a sensible price.',
+    bronze: 'The cheapest sensible way to own it.',
+  };
+  const _medalTxt = m => m === 'gold' ? 'Best buy' : m === 'bronze' ? 'Cheapest way in'
+    : medals.gold && medals.silver.today < medals.gold.today ? 'Alternative' : 'Step up';
+  const _routeName = s => s.key === 'raw' ? 'Raw' : s.key === 'gamble' ? 'Raw, then PSA' : s.key === 'ace' ? 'Raw, then ACE' : gradeLabel(s.key);
+  const _routeRow = s => {
+    const gbp = s.today * fx, over = _maxBudgetGBP < BUDGET_DEFAULT && gbp > _maxBudgetGBP, m = over ? null : _medalOf(s);
+    const g = /^psa(\d+)$/.exec(s.key), pop = g && _holdCachedPop ? _holdCachedPop.pop?.[g[1]] ?? null : null;
+    const sales = g && _holdCachedPop ? _holdCachedPop.sales?.[g[1]]?.count ?? null : null;
+    const liq = g && _holdCachedPop ? _liquidityLabel(pop, sales) : '';
+    const tags = (m ? `<span class="medal medal-${m}" title="${esc(_medalWhy[m])}">${_medalTxt(m)}</span>` : '')
+      + (over ? '<span class="rt-tag">Over your limit</span>' : '')
+      + (s.overridden ? '<span class="rt-tag">Your price</span>' : '')
+      + (liq ? `<span class="rt-tag${liq === 'thin' ? ' is-warn' : ' if-open'}" title="Population ${pop ?? 'unknown'}, ${sales ?? 'no'} sales in 90 days">${liq === 'thin' ? 'Thin data' : liq === 'medium' ? 'Some data' : 'Good data'}</span>` : '');
+    const roi = Math.round(s.roi), profit = s.profit * fx;
+    return `<tr class="${m === 'gold' ? 'is-sel' : ''}"><td><span class="ladder-g">${_routeName(s)}</span>${tags}</td>
+      <td>${fmtShort(gbp)}</td>
+      <td class="if-open">${fmtShort(s.buyAllInGBP > 0 ? s.buyAllInGBP : gbp)}</td>
+      <td class="if-open rt-risk-${s.risk}">${s.risk === 'low' ? 'Low' : s.risk === 'med' ? 'Medium' : 'High'}</td>
+      <td class="if-open">${_signedGBP(profit)}</td>
+      <td class="${roi > 0 ? 'is-up' : roi < 0 ? 'is-down' : ''}">${_signPct(Math.min(999, roi))}</td></tr>`;
+  };
+  // Lead with the rows a decision turns on; the rest is one tap away. A closed
+  // Duo has room for seven, an opened one for eight with the grading table below.
+  const _cap = window.innerWidth >= 821 ? 99 : _isOpenWidth() ? 8 : 7;
+  const _wt = s => _medalOf(s) ? 0 : ['raw', 'gamble', 'ace'].includes(s.key) ? 1 : 12 - (s.grade || 0);
+  const _keepRoutes = _routesAll || _sold.length <= _cap + 1 ? null
+    : new Set([..._sold].sort((a, b) => _wt(a) - _wt(b)).slice(0, _cap).map(s => s.key));
+  const _shown = _keepRoutes ? _sold.filter(s => _keepRoutes.has(s.key)) : _sold;
+  const _never = _unsold.filter(s => s.gradeExists === false).map(s => gradeLabel(s.key));
+  const _noSale = _unsold.filter(s => s.gradeExists !== false).map(s => gradeLabel(s.key));
+  grid.innerHTML = `${variantBlock}
+    <table class="ladder routes"><thead><tr><th>Way in${_sold.length > _cap + 1 && _cap < 99 ? ` <button type="button" class="wl-link" id="routesAllBtn">${_routesAll ? 'Fewer' : `All ${_sold.length}`}</button>` : ''}</th><th>All-in</th><th class="if-open">Pay up to</th><th class="if-open">Risk</th><th class="if-open">Profit</th><th>5 years</th></tr></thead>
+    <tbody>${_shown.map(_routeRow).join('')}</tbody></table>
+    ${_noSale.length || _never.length ? `<p class="rt-note">${[_noSale.length ? `No sales to price ${_noSale.join(', ')}.` : '', _never.length ? `No copy exists at ${_never.join(', ')}.` : ''].filter(Boolean).join(' ')}</p>` : ''}`;
 
-  const rows = strategies.filter(s => !s.na).map(s => {
-    const todayGBP_tile = s.today * fx;
-    // The budget caps what you'd spend, so it says nothing about a slab already
-    // in the collection — flagging a card you own as "Above budget" would be
-    // telling you that you can't afford something you already paid for.
-    const isOverBudget  = !s.isOwnedSlab && _maxBudgetGBP < BUDGET_DEFAULT && todayGBP_tile > _maxBudgetGBP;
-    const isWinner      = bestLongTermPick && s.key === bestLongTermPick.key && !isOverBudget;
-    const isCollector   = collectorPick && s.key === collectorPick.key && !isOverBudget;
-    const medal = isOverBudget ? null
-      : (medals.gold   && s.key === medals.gold.key)   ? 'gold'
-      : (medals.silver && s.key === medals.silver.key) ? 'silver'
-      : (medals.bronze && s.key === medals.bronze.key) ? 'bronze'
-      : null;
-    const gradeNum      = s.key.startsWith('psa') ? parseInt(s.key.replace('psa', '')) : null;
-    const isCollapsed   = gradeNum !== null && _hiddenGradeNums.has(gradeNum);
-    const profitSign    = s.profit >= 0 ? '+' : '−';
-    const riskLabel     = s.risk === 'low' ? 'Low risk' : s.risk === 'med' ? 'Med risk' : 'High risk';
-
-    // For a slab you hold, "Paid" alone hides the thing worth knowing: how the
-    // price paid compares with what the grade is worth now.
-    let entryCtx;
-    if (s.isOwnedSlab) {
-      entryCtx = `Paid ${fmtGBPDirect(todayGBP_tile)}`;
-      if (s.marketNowGBP != null) {
-        const delta = s.marketNowGBP - todayGBP_tile;
-        const sign  = delta >= 0 ? '+' : '−';
-        const cls   = delta >= 0 ? 'hold-pos' : 'hold-neg';
-        entryCtx += ` · now ${fmtGBPDirect(s.marketNowGBP)} <span class="${cls}">(${sign}${fmtGBPDirect(Math.abs(delta))}${
-          delta < 0 ? ' over the mark' : ''})</span>`;
-      }
-    } else if (s.marketNowGBP != null) {
-      entryCtx = `${fmtGBPDirect(todayGBP_tile)} · now ${fmtGBPDirect(s.marketNowGBP)}`;
-    } else if (s.estimated) {
-      // Nothing has priced this grade. The old number here was the PSA 10
-      // price times a fixed ratio, which reads exactly like a real one — so
-      // the rung stays on the board and says nothing instead of guessing.
-      entryCtx = s.gradeExists === false
-        ? '<span class="hold-row-nodata" title="Collectr lists every grade this card exists in, and this is not one of them — no copy has been graded here. Free to check: it comes off the set page, not the metered price call.">N/A</span>'
-        : '<span class="hold-row-nodata" title="No sold price at this grade from Collectr or PriceCharting. Set a market override if you know what it clears at.">N/A</span>';
-    } else {
-      entryCtx = `${fmtGBPDirect(todayGBP_tile)} all-in`;
-    }
-    const waitStr  = s.waitMonths ? ` · ~${s.waitDisplay || Math.round(s.waitMonths) + ' mo'}` : '';
-    const lossStr  = (s.lossProb > 0) ? `<span class="hold-row-loss">${(s.lossProb*100).toFixed(0)}% loss case</span>` : '';
-
-    // Liquidity badge for PSA grade rows (shown when pop data is cached)
-    let liqBadge = '';
-    if (gradeNum && _holdCachedPop) {
-      const gradePop   = _holdCachedPop.pop?.[gradeNum]          ?? null;
-      const gradeSales = _holdCachedPop.sales?.[gradeNum]?.count ?? null;
-      const liq = _liquidityLabel(gradePop, gradeSales);
-      // The Grade tab abbreviates this to T / M / Tn next to a legend. There is
-      // no legend on these tiles, so say it in full — and say what it means for
-      // the number above it, since that is the whole point of the label.
-      const liqText = liq === 'thick'  ? 'Thick data · trust the average'
-                    : liq === 'medium' ? 'Medium data · treat the average with caution'
-                    :                    'Thin data · rough guide only';
-      liqBadge = `<span class="liq-badge liq-${liq}" title="Pop ${gradePop ?? '–'} at this grade, ${gradeSales ?? 'no'} sales in 90 days">${liqText}</span>`;
-    }
-
-    // Max buy: the most this is worth paying at an eBay checkout. The all-in
-    // figure is what the card itself is worth; buying it costs that plus the
-    // buyer fee and postage, so the ceiling sits above the all-in, not below.
-    let maxBuyStr = '';
-    if (!s.isOwnedSlab && !s.acqCost && !s.estimated && s.buyAllInGBP > 0) {
-      const feeGBP  = ebayBuyerFee(todayGBP_tile);
-      maxBuyStr = `<span class="hold-row-maxbuy"
-        title="${fmtGBPDirect(todayGBP_tile)} all-in + ${fmtGBPDirect(feeGBP)} Buyer Protection${
-          s.buyAllInGBP > todayGBP_tile + feeGBP + 0.01 ? ' + postage' : ''}. The fee sits inside the asking price on private listings, but sellers price it back in, so it is yours either way. Profit is measured from this figure to what an eBay sale would leave you.">Max buy ${fmtGBPDirect(s.buyAllInGBP)} <span class="hold-row-maxbuy-note">inc. fees + postage</span></span>`;
-    }
-
-    // Per-grade annual growth rate label (always shown for PSA grade tiles)
-    const annualRateStr = (gradeNum && s.annualRate != null && !s.estimated)
-      ? `<span class="hold-row-annual-rate" title="Projected annual growth rate for this grade">${s.annualRate.toFixed(1)}%/yr</span>`
-      : '';
-
-    // The grade the submission has to reach to get the money back. Reading
-    // "£438 all-in" next to a PSA 7 slab at £418 does not tell you that landing
-    // a 7 is a loss — the tile has to say where the line is.
-    let breakEvenStr = '';
-    if (s.key === 'gamble') {
-      const _be = _gradingBreakEven(strategies);
-      if (_be) {
-        const _p = (gradeOutcomes || []).filter(o => o.grade >= _be.grade)
-          .reduce((a, o) => a + (o.prob || 0), 0);
-        const _meas = (typeof gemRateIsMeasured === 'function')
-          && gemRateIsMeasured(card, _holdVariantEligible ? _holdStratVariant : 'unlimited');
-        const _cls = (_p >= GRADING_CONFIDENCE_MIN && _meas) ? 'hold-be-ok' : 'hold-be-risk';
-        breakEvenStr = `<span class="hold-row-breakeven ${_cls}" title="Submitting costs ${fmtGBPDirect(_be.cost * fx)} all-in. A PSA ${_be.grade} slab sells for ${fmtGBPDirect(_be.slab.today * fx)}, so anything below PSA ${_be.grade} comes back worth less than you paid. Modelled odds of PSA ${_be.grade} or better: ${(_p * 100).toFixed(0)}%.${_meas ? '' : ' Nobody has measured how this card grades, so that figure rests on a house-average gem rate rather than on this card — which is why grading is not recommended here.'}">Break-even PSA ${_be.grade} · ${(_p * 100).toFixed(0)}% odds${_meas ? '' : ' · gem rate assumed'}</span>`;
-      }
-    }
-
-    // Grade-it-yourself: P(PSA 8+) — use real pop data when available, gem-rate model otherwise
-    let gradeProbStr = '';
-    if (s.key === 'gamble') {
-      let prob = null;
-      if (_holdCachedPop) {
-        prob = _gradeSuccessProb(_holdCachedPop.pop, 8);
-      }
-      if (prob == null) {
-        // Derive from gem rate via SUBGEM_DISTRIBUTION (always available)
-        prob = gradeOutcomes.filter(o => o.grade >= 8).reduce((a, o) => a + o.prob, 0);
-      }
-      const probSrc = _holdCachedPop ? '' : ' est.';
-      if (prob != null) {
-        gradeProbStr = `<span class="hold-row-grad-prob" title="Probability of grading PSA 8 or better${_holdCachedPop ? ' (from PSA population)' : ' (model estimate from gem rate)'}">PSA 8+ prob: ${(prob * 100).toFixed(0)}%${probSrc}</span>`;
-      }
-    }
-
-    const _medalTag = {
-      gold: ['GOLD · Best buy', medals.clearsBar
-        ? 'The best buy on this card. It clears the 5-year opportunity-cost bar, so it stands up as a position as well as a purchase.'
-        : 'The best way into this card. Nothing here clears the 5-year opportunity-cost bar, so this is the best of the options, not an investment case.'],
-      silver: ['SILVER · Good back-up', (medals.silver && medals.gold && medals.silver.today > medals.gold.today)
-        ? 'The step up. Dearer than the best buy and not the sensible play, but it still holds a return worth knowing about — take it only if you want that grade specifically.'
-        : 'The next best route on the same reasoning — worth taking if the Gold grade is not on the market at a sensible price.'],
-      bronze: ['BRONZE · Just want the card', 'The cheapest sensible way to own it. Everything above this pays to cross a price wall, so only go higher if the better slab is specifically the goal.'],
-    }[medal] || null;
-
-    return `<div class="hold-tile ${isWinner ? 'hold-winner' : ''} ${isCollector ? 'hold-collector' : ''} ${medal ? 'hold-medal hold-' + medal : ''} ${isOverBudget ? 'hold-tile-over-budget' : ''} ${s.overridden ? 'hold-tile-overridden' : ''} ${isCollapsed ? 'hold-tile-collapsed' : ''}"${isCollapsed ? ' style="display:none"' : ''}>
-      ${isOverBudget ? '<div class="hold-over-budget-tag">Above budget</div>'
-        : _medalTag ? `<div class="hold-medal-tag hold-medal-tag--${medal}" title="${esc(_medalTag[1])}">${esc(_medalTag[0])}</div>`
-        : ''}
-      ${s.overridden ? `<div class="hold-tile-override-tag" title="Price override">${s.marketOverrideGBP != null ? 'Mkt' : 'Override'} £${(+s.overrideGBP).toFixed(2)}</div>` : ''}
-      <div class="hold-row-inner">
-        <div class="hold-row-left">
-          <span class="hold-row-label">${s.label}</span>
-          <span class="hold-row-cost">${entryCtx}${waitStr}</span>
-          ${maxBuyStr}
-          ${s.estimated ? '' : `<span class="hold-risk hold-risk-${s.risk}">${riskLabel}</span>`}
-          ${annualRateStr}${liqBadge}${breakEvenStr}${gradeProbStr}${lossStr}${_holdPopBadge(_holdCachedPop, s.grade)}${
-            s.fromCollectr ? '<span class="hold-row-src" title="PriceCharting has no price at this grade — this one is Collectr\'s">via Collectr</span>'
-            : ''}
-        </div>
-        <div class="hold-row-right">${s.estimated ? `
-          <div class="hold-row-roi hold-flat hold-row-nodata">N/A</div>
-          <div class="hold-row-nodata-note">${s.gradeExists === false ? 'Not graded at this level' : 'No sales at this grade'}</div>` : `
-          <div class="hold-row-roi ${_roiArrCls(s.roi)}">${_roiArrow(s.roi)} ${s.roi >= 0 ? '+' : ''}${s.roi.toFixed(0)}%</div>
-          <div class="hold-row-profit ${s.profit >= 0 ? 'hold-pos' : 'hold-neg'}"
-               title="Gross of any selling costs, measured against ${s.isOwnedSlab ? 'the price paid' : 'the all-in cost'}.">Profit ${profitSign}${fmtGBP(Math.abs(s.profit))}</div>
-          <div class="hold-row-target">5yr ${fmtGBP(s.yr5)}${
-            s.netSaleGBP > 0 ? ` <span class="hold-row-maxbuy-note">· nets ${fmtGBPDirect(s.netSaleGBP)}</span>` : ''}</div>`}
-        </div>
-      </div>
-    </div>`;
-  }).join('');
-
-  grid.innerHTML = statsBar + variantBlock + rows + (_hiddenGradeNums.size > 0
-    ? `<button class="hold-grade-toggle-btn" id="holdGradeToggleBtn" data-ltp="${_ltpGradeNum}" data-expanded="0">Show PSA 1–${_ltpGradeNum - 1} ▾</button>`
-    : '');
-
-  // Wire variant toggle buttons
-  grid.querySelectorAll('[data-hold-variant]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const v = btn.dataset.holdVariant;
+  $('routesAllBtn')?.addEventListener('click', () => { _routesAll = !_routesAll; renderHoldStrategy(card); });
+  // The better print is one tap away, and everything on the page follows it.
+  grid.querySelectorAll('[data-hold-variant]').forEach(row => {
+    row.addEventListener('click', () => {
+      const v = row.dataset.holdVariant;
       if (v !== _holdStratVariant) {
         _holdStratVariant = v;
         renderHoldStrategy(card);
@@ -17481,90 +16391,31 @@ function renderHoldStrategy(card) {
     });
   });
 
-  const _toggleBtn = document.getElementById('holdGradeToggleBtn');
-  if (_toggleBtn) {
-    _toggleBtn.addEventListener('click', () => {
-      const expanded = _toggleBtn.dataset.expanded === '1';
-      grid.querySelectorAll('.hold-tile-collapsed').forEach(el => { el.style.display = expanded ? 'none' : ''; });
-      const ltp = parseInt(_toggleBtn.dataset.ltp);
-      _toggleBtn.textContent = expanded ? `Show PSA 1–${ltp - 1} ▾` : `Hide PSA 1–${ltp - 1} ▴`;
-      _toggleBtn.dataset.expanded = expanded ? '0' : '1';
-    });
-  }
-
-  // ---------- Grade donut chart (Buy Raw + Grade vs Buy Graded comparison) ----------
-  _renderGradeDonut($('holdGradeDonut'), card, rawEntryUSD, gradeCost, gradingFeeUSD, gradingMaterialsUSD, psa10Price, fx, gradeOutcomes, gradedStrategies, rawProfitUSD, rawRoi);
-
-  // ---------- PSA grading outcome distribution ----------
-  // Probability bar + P&L for each PSA grade outcome — always shown since
-  // PSA grading is always one of the strategy options.
+  // ---------- What a raw copy is worth if you send it off ----------
   const outcomeHost = $('holdOutcomes');
   if (outcomeHost) {
     outcomeHost.style.display = '';
-    const bestProfit = Math.max(...gradeOutcomes.map(o => o.profitUSD));
-    const rows = gradeOutcomes.map(o => {
-      const profitGBP = gbpFromUSD(o.profitUSD);
-      const sign = profitGBP >= 0 ? '+' : '−';
-      const cls = profitGBP >= 0 ? 'hold-pos' : 'hold-neg';
-      const pct = (o.prob * 100).toFixed(0);
-      const isHero = o.profitUSD === bestProfit && o.profitUSD > 0;
-      // Build the tactical "flip vs crack" sub-line for non-PSA-10 outcomes.
-      // NB: fmtGBP() takes USD and converts internally — do NOT pre-convert.
-      let moveBlock = '';
-      if (o.nextMove) {
-        const moveCls = o.nextMove === 'crack' ? 'hold-move-crack' : 'hold-move-flip';
-        let moveLabel, otherLine;
-        if (o.nextMove === 'crack') {
-          moveLabel = `Crack &amp; resub (EV ${fmtGBP(o.crackNetUSD)})`;
-          otherLine = `Flip alt: ${fmtGBP(o.flipNetUSD)}\u00a0\u00b7\u00a0crack adds +${fmtGBP(o.nextMoveEdgeUSD)} EV (${(o.crackUpgradeProb*100).toFixed(0)}% upgrade chance)`;
-        } else {
-          moveLabel = `Flip the slab (${fmtGBP(o.flipNetUSD)})`;
-          if (o.crackNetUSD >= o.flipNetUSD) {
-            // Crack EV is technically higher but within the 5% risk-buffer.
-            otherLine = `Crack alt: ${fmtGBP(o.crackNetUSD)} EV\u00a0\u00b7\u00a0only +${fmtGBP(o.nextMoveEdgeUSD)} edge \u2014 not worth another \u00a3${gradingFeeGBP} + ${gradingWaitDisplay} wait + ${(CRACK_DAMAGE_RISK*100).toFixed(0)}% damage risk`;
-          } else {
-            otherLine = `Crack alt: ${fmtGBP(o.crackNetUSD)} EV\u00a0\u00b7\u00a0\u2212${fmtGBP(o.nextMoveEdgeUSD)} after \u00a3${gradingFeeGBP} resub fee + ${(CRACK_DAMAGE_RISK*100).toFixed(0)}% damage risk`;
-          }
-        }
-        moveBlock = `
-          <div class="hold-out-move">
-            <span class="hold-out-move-label">If this happens:</span>
-            <span class="hold-out-move-pill ${moveCls}">${moveLabel}</span>
-            <span class="hold-out-move-alt">${otherLine}</span>
-          </div>
-        `;
-      }
-      return `
-        <div class="hold-out-row ${isHero ? 'hold-out-hero' : ''}">
-          <div class="hold-out-grade">${o.label}</div>
-          <div class="hold-out-prob">
-            <div class="hold-out-bar"><div class="hold-out-bar-fill" style="width:${Math.max(2, o.prob*100)}%"></div></div>
-            <div class="hold-out-prob-num">${pct}%</div>
-          </div>
-          <div class="hold-out-pl ${cls}">${sign}${fmtGBP(Math.abs(profitGBP))}</div>
-          <div class="hold-out-roi ${cls}">${o.roi >= 0 ? '+' : ''}${o.roi.toFixed(0)}%</div>
-          ${moveBlock}
-        </div>
-      `;
-    }).join('');
-    const goodPct = (goodOutcomeProb*100).toFixed(0);
-    const lossPct = (lossProb*100).toFixed(0);
-    const goodChipLabel = expectedGrade
-      ? `Expected PSA ${expectedGrade}`
-      : `${goodPct}% PSA 9 or 10`;
+    const be = _gradingBreakEven(strategies);
+    // The bottom row is "PSA 6 or lower", so it never counts as reaching a PSA 6.
+    const beOdds = be ? gradeOutcomes.filter(o => o.grade >= Math.max(7, be.grade)).reduce((a, o) => a + (o.prob || 0), 0) : 0;
+    const measured = gemRateIsMeasured(card, _holdVariantEligible ? _holdStratVariant : 'unlimited');
+    const sellNow = o => (o.grade === 10 ? psa10Price * (1 - BUY_SELL_FRICTION) : o.flipNetUSD != null ? o.flipNetUSD : rawUSD * (1 - BUY_SELL_FRICTION)) - gradeCost;
+    const crack = gradeOutcomes.filter(o => o.nextMove === 'crack');
+    const signCls = v => v > 0 ? 'is-up' : v < 0 ? 'is-down' : '';
     outcomeHost.innerHTML = `
-      <div class="hold-out-head">
-        <div class="hold-out-summary">
-          <span class="hold-out-chip hold-out-chip-good">${goodChipLabel}</span>
-          <span class="hold-out-chip hold-out-chip-bad">${lossPct}% loss case</span>
-          <span class="hold-out-chip hold-out-chip-wait">${gradingWaitDisplay} wait (UK)</span>
-        </div>
-      </div>
-      <div class="hold-out-grid-head">
-        <span>Outcome</span><span>Probability</span><span>5yr P&amp;L</span><span>ROI</span>
-      </div>
-      ${rows}
-    `;
+      <h3 class="cv-h2">If you grade a raw copy</h3>
+      <p class="rt-note">Costs ${fmtShort(gradeCost * fx)} with the PSA fee, back in ${gradingWaitDisplay}. ${
+        be ? `Needs a PSA ${be.grade} to break even, ${be.grade < 7 ? 'at least ' : ''}${Math.round(beOdds * 100)}% likely. ` : ''}${
+        measured ? '' : '<span class="is-warn">Gem rate is assumed, not measured.</span>'}</p>
+      <table class="ladder routes"><thead><tr><th>Comes back</th><th>Odds</th><th>Sell then</th><th class="if-open">After 5 years</th><th>Return</th></tr></thead><tbody>
+      ${gradeOutcomes.map(o => {
+        const now = sellNow(o) * fx, later = o.profitUSD * fx, roi = Math.round(o.roi);
+        return `<tr><td><span class="ladder-g">${o.label}</span></td>
+          <td><span class="rt-bar" aria-hidden="true"><i style="width:${Math.max(2, o.prob * 100)}%"></i></span>${(o.prob * 100).toFixed(0)}%</td>
+          <td class="${signCls(now)}">${_signedGBP(now)}</td><td class="if-open ${signCls(later)}">${_signedGBP(later)}</td>
+          <td class="${signCls(roi)}">${_signPct(Math.min(999, roi))}</td></tr>`;
+      }).join('')}</tbody></table>
+      ${crack.length ? `<p class="rt-note">${crack.map(o => `A ${o.label} is worth cracking and resubmitting: ${fmtShort(o.crackNetUSD * fx)} expected against ${fmtShort(o.flipNetUSD * fx)} as it is.`).join(' ')}</p>` : ''}`;
   }
 
   // Footnote with assumptions.
@@ -17835,7 +16686,7 @@ function psUpdateStats() {
   const trackedCount = psTrackedIds().length;
   const tHint = document.getElementById('psTrackedHint');
   if (tHint) tHint.textContent = trackedCount
-    ? `${trackedCount} card${trackedCount === 1 ? '' : 's'} · Portfolio · Wishlist · Watchlist`
+    ? `${trackedCount} card${trackedCount === 1 ? '' : 's'} on your watchlist`
     : 'No tracked cards yet';
 
   const staleHint = document.getElementById('psStaleHint');
@@ -18722,7 +17573,7 @@ function renderCardGrader() {
   const saveBtn = document.getElementById('cgSaveGrade');
   if (saveBtn) {
     saveBtn.classList.remove('is-saved');
-    saveBtn.textContent = 'Save expected grade · update Hold Strategy';
+    saveBtn.textContent = 'Use this grade';
   }
 }
 
@@ -19052,291 +17903,10 @@ function getAce10Anchor(card) {
 //   ⚠ MISSED THE BOTTOM — well above floor but off the peak; fair
 //   · FAIR PRICE         — sideways, you're paying close to fair value
 
-const PI_CACHE_TTL_MS = 24 * 60 * 60 * 1000;   // 24h cache
-const PI_CACHE_PREFIX = 'pkm-hist-v1-';
 
-function piCacheGet(cardId) {
-  try {
-    const raw = localStorage.getItem(PI_CACHE_PREFIX + cardId);
-    if (!raw) return null;
-    const c = JSON.parse(raw);
-    if (!c || !c.ts || (Date.now() - c.ts) > PI_CACHE_TTL_MS) return null;
-    return c.history;
-  } catch { return null; }
-}
-function piCacheSet(cardId, history) {
-  try { localStorage.setItem(PI_CACHE_PREFIX + cardId, JSON.stringify({ ts: Date.now(), history })); } catch {}
-}
 
-// Fetch and normalise the price history series for a card.
-// We reuse the same mycollectrics endpoint the main card view uses,
-// but only keep date + raw price (USD) to keep the cache small.
-async function piFetchHistory(cardId) {
-  const cached = piCacheGet(cardId);
-  if (cached) return cached;
-  const apiUrl = `https://mycollectrics.com/api/card/${cardId}?include=ebay`;
-  const proxyUrl = `https://api.codetabs.com/v1/proxy/?quest=${encodeURIComponent(apiUrl)}`;
-  const r = await fetch(proxyUrl);
-  if (!r.ok) throw new Error('history fetch failed (' + r.status + ')');
-  const d = await r.json();
-  const raw = Array.isArray(d.history) ? d.history : [];
-  const cleaned = raw
-    .filter(h => h && h.date && h['raw-price'] > 0)
-    .map(h => ({ date: h.date, raw: +h['raw-price'] }))
-    .sort((a, b) => a.date.localeCompare(b.date));
-  piCacheSet(cardId, cleaned);
-  return cleaned;
-}
-
-// Analyse the series and produce a buy-window verdict.
-function piAnalyse(history, currentUsd) {
-  if (!Array.isArray(history) || history.length < 5) return null;
-  const sorted = history.slice().sort((a, b) => a.date.localeCompare(b.date));
-  const prices = sorted.map(p => p.raw);
-  const minP = Math.min(...prices);
-  const maxP = Math.max(...prices);
-  const minIdx = prices.indexOf(minP);
-  const maxIdx = prices.indexOf(maxP);
-  const lastInHist = prices[prices.length - 1];
-  const last = (currentUsd && currentUsd > 0) ? currentUsd : lastInHist;
-
-  const fromLow  = ((last - minP) / minP) * 100;
-  const fromHigh = ((last - maxP) / maxP) * 100;
-
-  const nowT = new Date(sorted[sorted.length - 1].date).getTime();
-  function idxBefore(days) {
-    const target = nowT - days * 86400000;
-    for (let i = sorted.length - 1; i >= 0; i--) {
-      if (new Date(sorted[i].date).getTime() <= target) return i;
-    }
-    return 0;
-  }
-  const i7  = idxBefore(7);
-  const i30 = idxBefore(30);
-  const i90 = idxBefore(90);
-  const pct = (a, b) => ((a - b) / b) * 100;
-  const d7  = pct(last, sorted[i7].raw);
-  const d30 = pct(last, sorted[i30].raw);
-  const d90 = pct(last, sorted[i90].raw);
-
-  // Verdict ladder
-  let label, cls, summary, action;
-  if (d7 < -3 && d30 < -5 && fromHigh < -15) {
-    label = '⏳ WAIT — STILL FALLING';
-    cls = 'pi-wait';
-    action = 'Wait';
-    summary = `Down <strong>${d7.toFixed(1)}%</strong> in 7d and <strong>${d30.toFixed(1)}%</strong> in 30d. Trend still pointing down — likely cheaper soon. Set a wishlist target near the recent low.`;
-  } else if (fromHigh > -5 && (d7 > 3 || d30 > 10)) {
-    label = '🔴 TOO LATE — AT PEAK';
-    cls = 'pi-late';
-    action = 'Skip';
-    summary = `Within <strong>${Math.abs(fromHigh).toFixed(1)}%</strong> of the all-time high with <strong>+${d30.toFixed(1)}%</strong> over 30d. Buying here means chasing the top — wait for a pullback of at least 10–15%.`;
-  } else if (fromLow < 15 && d7 > -3 && d30 > -10) {
-    label = '✓ GOOD ENTRY';
-    cls = 'pi-good';
-    action = 'Buy';
-    summary = `Sitting just <strong>${fromLow.toFixed(1)}%</strong> above the range low (${fmtGBP(minP)}) and stabilising (7d ${d7 >= 0 ? '+' : ''}${d7.toFixed(1)}%). Good time to buy.`;
-  } else if (d7 > 12) {
-    label = '⚡ PUMPING — RISKY';
-    cls = 'pi-pump';
-    action = 'Wait a week';
-    summary = `Up <strong>+${d7.toFixed(1)}%</strong> in 7d. Vertical moves usually retrace 5–10% within a week or two — be patient unless you must own it now.`;
-  } else if (fromLow >= 15 && fromHigh < -8) {
-    label = '⚠ MISSED THE BOTTOM';
-    cls = 'pi-missed';
-    action = 'Fair';
-    summary = `<strong>${fromLow.toFixed(1)}%</strong> above the floor and <strong>${Math.abs(fromHigh).toFixed(1)}%</strong> off the peak. The ideal entry was at ${fmtGBP(minP)} — still a reasonable buy if you want it long-term, but no urgency.`;
-  } else {
-    label = '· FAIR PRICE';
-    cls = 'pi-fair';
-    action = 'Neutral';
-    summary = `Sideways action: <strong>${d30 >= 0 ? '+' : ''}${d30.toFixed(1)}%</strong> in 30d, <strong>${d7 >= 0 ? '+' : ''}${d7.toFixed(1)}%</strong> in 7d. You're paying close to fair value either way.`;
-  }
-
-  return {
-    label, cls, summary, action,
-    min: { idx: minIdx, price: minP, date: sorted[minIdx].date },
-    max: { idx: maxIdx, price: maxP, date: sorted[maxIdx].date },
-    last, lastDate: sorted[sorted.length - 1].date,
-    fromLow, fromHigh, d7, d30, d90,
-    sorted,
-  };
-}
-
-// SVG sparkline. We render markers separately so the verdict label sits
-// outside the SVG and never collides with the line.
-function piRenderSparkline(an) {
-  const W = 280, H = 64, PAD = 6, AXIS = 0;
-  const sorted = an.sorted;
-  const prices = sorted.map(p => p.raw);
-  const minP = Math.min(...prices), maxP = Math.max(...prices);
-  const range = (maxP - minP) || 1;
-  const plotW = W - PAD * 2;
-  const plotH = H - PAD * 2 - AXIS;
-  const stepX = plotW / (prices.length - 1);
-  const pt = (i) => [PAD + i * stepX, PAD + plotH - ((prices[i] - minP) / range) * plotH];
-
-  let linePath = '';
-  for (let i = 0; i < prices.length; i++) {
-    const [x, y] = pt(i);
-    linePath += (i === 0 ? 'M' : 'L') + x.toFixed(1) + ',' + y.toFixed(1) + ' ';
-  }
-  const [endX] = pt(prices.length - 1);
-  const [startX] = pt(0);
-  const areaPath = linePath + `L${endX.toFixed(1)},${(PAD + plotH).toFixed(1)} L${startX.toFixed(1)},${(PAD + plotH).toFixed(1)} Z`;
-
-  const [lowX, lowY]   = pt(an.min.idx);
-  const [highX, highY] = pt(an.max.idx);
-  const [nowX,  nowY]  = pt(prices.length - 1);
-
-  return `
-  <svg class="pi-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Price history sparkline">
-    <path d="${areaPath}" fill="var(--accent)" fill-opacity="0.10"/>
-    <path d="${linePath}" stroke="var(--accent)" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
-    <line x1="${nowX.toFixed(1)}" y1="${(PAD).toFixed(1)}" x2="${nowX.toFixed(1)}" y2="${(PAD + plotH).toFixed(1)}" stroke="var(--accent)" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.4"/>
-    <circle cx="${highX.toFixed(1)}" cy="${highY.toFixed(1)}" r="3.5" fill="var(--red)" stroke="var(--bg)" stroke-width="1.5"/>
-    <circle cx="${lowX.toFixed(1)}" cy="${lowY.toFixed(1)}" r="4" fill="var(--green)" stroke="var(--bg)" stroke-width="1.5"/>
-    <text x="${lowX.toFixed(1)}" y="${(lowY - 6).toFixed(1)}" text-anchor="${lowX > W * 0.7 ? 'end' : (lowX < W * 0.3 ? 'start' : 'middle')}" font-size="9" font-weight="700" fill="var(--green)">★ BUY</text>
-    <circle cx="${nowX.toFixed(1)}" cy="${nowY.toFixed(1)}" r="4" fill="var(--accent)" stroke="var(--bg)" stroke-width="1.5"/>
-  </svg>`;
-}
-
-function piFmtDate(iso) {
-  try { return new Date(iso).toLocaleDateString('en-GB', { month: 'short', year: '2-digit' }); }
-  catch { return iso; }
-}
-
-function piRenderInsight(history, currentUsd) {
-  const an = piAnalyse(history, currentUsd);
-  if (!an) {
-    return `<div class="pi-panel-error">Not enough price history yet (need 5+ data points).</div>`;
-  }
-  const spark = piRenderSparkline(an);
-  return `
-    <div class="pi-verdict-row">
-      <span class="pi-verdict-pill ${an.cls}">${an.label}</span>
-      <span class="pi-deltas">
-        <span class="pi-d ${an.d7  >= 0 ? 'pos' : 'neg'}">7d ${an.d7  >= 0 ? '+' : ''}${an.d7.toFixed(1)}%</span>
-        <span class="pi-d ${an.d30 >= 0 ? 'pos' : 'neg'}">30d ${an.d30 >= 0 ? '+' : ''}${an.d30.toFixed(1)}%</span>
-        <span class="pi-d ${an.d90 >= 0 ? 'pos' : 'neg'}">90d ${an.d90 >= 0 ? '+' : ''}${an.d90.toFixed(1)}%</span>
-      </span>
-    </div>
-    <div class="pi-chart-wrap">${spark}</div>
-    <div class="pi-markers-legend">
-      <span><span class="dot dot-low"></span>Best buy ${fmtGBP(an.min.price)} · ${piFmtDate(an.min.date)}</span>
-      <span><span class="dot dot-high"></span>Peak ${fmtGBP(an.max.price)} · ${piFmtDate(an.max.date)}</span>
-      <span><span class="dot dot-now"></span>Now ${fmtGBP(an.last)}</span>
-    </div>
-    <div class="pi-summary">${an.summary}</div>
-  `;
-}
-
-async function piLoadAndRender(cardId, panel, currentUsd) {
-  panel.innerHTML = `<div class="pi-panel-loading">Loading history…</div>`;
-  try {
-    const history = await piFetchHistory(cardId);
-    if (!history || history.length < 5) {
-      panel.innerHTML = `<div class="pi-panel-error">No price history available for this card.</div>`;
-      return;
-    }
-    panel.innerHTML = piRenderInsight(history, currentUsd);
-  } catch (e) {
-    console.warn('Price insight failed for', cardId, e);
-    panel.innerHTML = `<div class="pi-panel-error">Couldn't load history. Try again later.</div>`;
-  }
-}
-
-// Wires up every .pi-toggle / .pi-panel pair under a container.
-// Call after every renderPortfolio() / renderWishlist().
-function piWireToggles(rootEl) {
-  if (!rootEl) return;
-  rootEl.querySelectorAll('.pi-toggle').forEach(btn => {
-    if (btn.dataset.piWired === '1') return;
-    btn.dataset.piWired = '1';
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      e.preventDefault();
-      const id = btn.dataset.id;
-      const card = btn.closest('.portfolio-item-card, .wishlist-item-card, .pi-host');
-      if (!card) return;
-      const panel = card.querySelector(':scope > .pi-panel[data-id="' + id + '"]');
-      if (!panel) return;
-      const isOpen = panel.classList.contains('open');
-      if (isOpen) {
-        panel.classList.remove('open');
-        btn.classList.remove('active');
-        btn.setAttribute('aria-expanded', 'false');
-        return;
-      }
-      panel.classList.add('open');
-      btn.classList.add('active');
-      btn.setAttribute('aria-expanded', 'true');
-      // If already rendered, skip the fetch
-      if (panel.dataset.piLoaded === '1') return;
-      const currentUsd = parseFloat(btn.dataset.currentUsd || '0') || 0;
-      await piLoadAndRender(id, panel, currentUsd);
-      panel.dataset.piLoaded = '1';
-    });
-  });
-}
-
-// Returns the HTML to inject inside each row item.
-// Includes the toggle button and the (initially closed) insight panel.
-function piRenderButton(cardId, currentUsd) {
-  return `<button class="pi-toggle" data-id="${cardId}" data-current-usd="${currentUsd || 0}" title="Show price history and buy-window verdict" aria-expanded="false">
-    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></svg>
-    Graph
-  </button>`;
-}
-function piRenderPanel(cardId) {
-  return `<div class="pi-panel" data-id="${cardId}"></div>`;
-}
-
-// "Load all graphs" — fetches history for every visible toggle with
-// concurrency 3 so we don't hammer the proxy.
-async function piLoadAllInContainer(rootEl, statusEl) {
-  if (!rootEl) return;
-  const toggles = Array.from(rootEl.querySelectorAll('.pi-toggle'));
-  if (toggles.length === 0) return;
-  let done = 0;
-  const total = toggles.length;
-  if (statusEl) statusEl.textContent = `Loading 0 / ${total}…`;
-  const queue = toggles.slice();
-  const CONCURRENCY = 3;
-  async function worker() {
-    while (queue.length) {
-      const btn = queue.shift();
-      const id = btn.dataset.id;
-      const card = btn.closest('.portfolio-item-card, .wishlist-item-card, .pi-host');
-      const panel = card && card.querySelector(':scope > .pi-panel[data-id="' + id + '"]');
-      if (!panel) { done++; continue; }
-      panel.classList.add('open');
-      btn.classList.add('active');
-      btn.setAttribute('aria-expanded', 'true');
-      if (panel.dataset.piLoaded !== '1') {
-        const currentUsd = parseFloat(btn.dataset.currentUsd || '0') || 0;
-        try { await piLoadAndRender(id, panel, currentUsd); panel.dataset.piLoaded = '1'; }
-        catch {}
-      }
-      done++;
-      if (statusEl) statusEl.textContent = `Loading ${done} / ${total}…`;
-    }
-  }
-  await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
-  if (statusEl) statusEl.textContent = `Loaded ${done} graphs`;
-  setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 2500);
-}
 
 function setupPriceInsight() {
-  // Wire the "Load all" buttons (one per panel that has them).
-  const wireLoadAll = (btnId, containerId, statusId) => {
-    const btn = document.getElementById(btnId);
-    const container = document.getElementById(containerId);
-    if (!btn || !container) return;
-    btn.addEventListener('click', () => piLoadAllInContainer(container, statusId ? document.getElementById(statusId) : null));
-  };
-  wireLoadAll('wishlistLoadAllGraphs',  'wishlistList',  'wishlistLoadAllStatus');
-
   // Signal badge tap (mobile — toggle tooltip)
   document.getElementById('signalBadge')?.addEventListener('click', () => {
     if (!window.matchMedia('(hover: hover)').matches) {
@@ -19355,11 +17925,8 @@ function setupPriceInsight() {
     if (!_dealToastCard) return;
     hideDealToast();
     selectCard(_dealToastCard.i);
-    document.querySelector('.page-nav-btn[data-page="predict"]')?.click();
+    go('predict');
   });
-
-  // Show deal history badge if there's existing history from previous sessions
-  _updateDealHistoryBadge();
 
   // Start background eBay deal polling
   startDealPolling();
@@ -19378,7 +17945,6 @@ function setupPriceInsight() {
   }
 
   // Drag-resize layout
-  initLayoutResizer();
 }
 
 // =============================================================
@@ -19410,14 +17976,6 @@ const AI_FOCUS_PRESETS = {
 
 function getFocus() {
   try { return JSON.parse(localStorage.getItem(AI_FOCUS_KEY) || 'null'); } catch { return null; }
-}
-function _renderFocusBar() {
-  const focus = getFocus();
-  document.querySelectorAll('#aiFocusChips .ai-focus-chip').forEach(c => {
-    c.classList.toggle('active', !!focus && c.dataset.focusId === focus.id);
-  });
-  const clearBtn = document.getElementById('aiFocusClear');
-  if (clearBtn) clearBtn.style.display = focus ? '' : 'none';
 }
 
 const AI_KEY_STORAGE   = 'pkm-ai-chat-key-v1';
@@ -19486,8 +18044,6 @@ async function refreshMarketIntelNow(silent = false) {
     _aiaRanking = null;
     _aiaRankingError = null;
     _recoCached = null;
-    _topPicksCache = null;
-    _homeVintageHash = '';
     // Re-render whichever page is currently open
     const _curPage = (location.hash || '').replace('#', '');
     try {
@@ -19497,11 +18053,10 @@ async function refreshMarketIntelNow(silent = false) {
         // and Top Picks. Forcing each as well ran the scan twice more, one
         // of them synchronously the moment the response arrived.
         renderHomeDashboard();
-      } else if (_curPage === 'analysis') {
-        renderAiAnalysisPage();
-        setTimeout(() => { try { document.getElementById('aiaRankBtn')?.click(); } catch {} }, 150);
-      } else if (_curPage === 'standouts') {
-        renderStandouts();
+      } else if (_curPage === 'budget') {
+        _bdgBuys();
+      } else if (_curPage === 'ideas') {
+        renderIdeasPage();
       } else if (_curPage === 'vintage') {
         renderVintagePage();
       }
@@ -19700,23 +18255,13 @@ function aiBuildContext() {
     }
   } catch (e) { console.warn('ctx selected', e); }
 
-  // Top value picks — pre-ranked, budget-filtered so the AI never suggests cards over the user's limit
+  // The same list the Ideas page leads with, already inside the user's limit.
+  // Read from the finished scan only: asking a question must not start one.
   try {
-    if (typeof scanValuePicks === 'function') {
-      const budget = ctx.max_budget_gbp || Infinity;
-      const top = scanValuePicks('all')
-        .filter(p => usdToGbp(p.marketPrice) <= budget)
-        .slice(0, 8)
-        .map(p => ({
-          id: p.card.i, name: p.card.n, set: p.card.s,
-          raw_gbp: +usdToGbp(p.marketPrice).toFixed(2),
-          target_gbp: +usdToGbp(p.targetPrice).toFixed(2),
-          upside_pct: +p.upside,
-          reasons: p.reasons,
-          signal: p.signal,
-        }));
-      if (top.length) ctx.value_picks = top;
-    }
+    const top = _recoCached ? _bestBuys(_recoCached).slice(0, 8) : [];
+    if (top.length) ctx.value_picks = top.map(r => ({
+      id: r.card.i, name: r.card.n, set: r.card.s, raw_gbp: +(r.marketGBP || 0).toFixed(2),
+    }));
   } catch (e) { console.warn('ctx value_picks', e); }
 
   // Broader card market — 4/5-star cards with gem rate data, NOT limited to owned cards.
@@ -19769,10 +18314,6 @@ function aiSystemPrompt(ctx) {
     ? `ACTIVE FOCUS: "${ctx.active_focus.label}" — ${ctx.active_focus.desc}. The score badges the user sees throughout the app already reflect this focus (matching cards are boosted, non-matching are penalised). When making recommendations, prioritise cards that fit this theme and say so explicitly. For card_market suggestions, filter or rank by this focus. If the user asks something off-focus, answer it but note how it relates to their goal.`
     : '';
 
-  const priorityLine = ctx.binder_priority_species?.length
-    ? `BINDER PRIORITY: The user has starred these species as top targets in their Full Art Binder: ${ctx.binder_priority_species.join(', ')}. Boost any cards featuring these Pokémon when making standout picks, recommendations, or buy suggestions. Always mention them first when they match the topic.`
-    : '';
-
   const cardLine = ctx.selected_card
     ? `ACTIVE CARD: The user has [[card:${ctx.selected_card.id}|${ctx.selected_card.name}]] loaded on screen. Investment stars: ${ctx.selected_card.investment_stars ?? 'n/a'}/5. PSA 10 gem rate: ${ctx.selected_card.psa10_gem_rate_pct != null ? ctx.selected_card.psa10_gem_rate_pct + '%' : 'unknown'}. When asked to analyse it, use signal (${ctx.selected_card.signal || 'n/a'}), signal_reasons, desirability (${ctx.selected_card.desirability}), best_strategy, and forecast fields to give a complete verdict: buy/hold/sell, whether to grade, 5-year trajectory, and risks. Cite the actual numbers — don't be vague.`
     : '';
@@ -19793,7 +18334,6 @@ ROLE: Give crisp, data-driven advice on buying, selling, grading and timing the 
 ${marketIntelSection}
 ${budgetLine}
 ${focusLine}
-${priorityLine}
 ${cardLine}
 
 USER CONTEXT (always reflects their latest local state — do not ask for it):
@@ -19805,7 +18345,7 @@ PRINCIPLES:
 - Prices are in GBP. The user is UK-based. Mention import VAT/fees when discussing US/JP purchases.
 - "Underrated" means strong fundamentals (rarity, character demand, set age) at a depressed current price.
 - "Graded upside" = PSA 10 / raw multiplier. Anything >2.5x is interesting; >4x is exceptional.
-- DEFAULT DATA SOURCE: Unless the user explicitly asks about their own collection/portfolio/wishlist, answer using card_market — it contains 4–5 star EN cards with 30%+ gem rate from the full database, sorted by gem rate desc. The owned field tells you if the user already owns it.
+- DEFAULT DATA SOURCE: Unless the user explicitly asks about their own watchlist, answer using card_market — it contains 4–5 star EN cards with 30%+ gem rate from the full database, sorted by gem rate desc. The owned field tells you if the user already owns it.
 - When suggesting picks, prefer cards from card_market where owned:false unless the user asks specifically about what they own.
 - PSA 10 GEM RATE (psa10_gem_rate_pct): percentage of submitted copies that achieve PSA 10. Higher = easier to grade. 50%+ is excellent (relatively easy to hit 10). 20–49% is moderate. Below 20% is difficult — factor this heavily into grading advice. portfolio.five_star_cards_by_gem_rate is pre-sorted for you.
 - INVESTMENT STARS (investment_stars 1–5): 5 = S-tier Pokémon in premium rarity (best long-term hold), 4 = strong, 3 = moderate, 2 = situational, 1 = low priority. Always mention stars when ranking or comparing cards.
@@ -19815,7 +18355,7 @@ PRINCIPLES:
 - If asked something not about Pokemon TCG or the user's data, gently redirect.
 
 CARD CITATIONS — you MUST follow this exactly:
-- Whenever you reference a specific card that appears in the context JSON above (portfolio, wishlist, watchlist, selected_card, or value_picks), wrap the mention as [[card:ID|Display Name]] — e.g. [[card:sv8pt5-161|Charizard ex]].
+- Whenever you reference a specific card that appears in the context JSON above (wishlist, watchlist, selected_card, or value_picks), wrap the mention as [[card:ID|Display Name]] — e.g. [[card:sv8pt5-161|Charizard ex]].
 - Only use this format for cards with a real "id" field present in the context. Never invent IDs. For cards not in context, use plain text.
 - The Display Name should be the card's common name as you'd naturally write it in a sentence.
 
@@ -19949,7 +18489,7 @@ function aiProcessSentinels(html) {
 
 function aiGoToCard(id) {
   selectCard(id);
-  document.querySelector('.page-nav-btn[data-page="predict"]')?.click();
+  go('predict');
   aiClosePanel();
 }
 
@@ -20023,14 +18563,11 @@ function aiRenderHistory() {
     const budgetHint = budgetGBP < 99000 ? ` under £${budgetGBP}` : '';
     list.innerHTML = `
       <div class="ai-welcome">
-        <div class="ai-welcome-title">PokeKnow</div>
-        <div class="ai-welcome-sub">An AI analyst with live access to your collection, wishlist, watchlist and the market${budgetHint ? ' — budget-aware' : ''}.</div>
-        <div class="ai-welcome-suggest">Try one of these to get started:</div>
         <div class="ai-quick-grid">
           ${cardBtn}
           <button class="ai-quick" data-prompt="What are the most underrated cards I should look at right now — both raw and graded — with high growth potential${budgetHint}?">What's underrated right now?</button>
-          <button class="ai-quick" data-prompt="Analyse my portfolio. Which cards should I consider selling, holding or grading?">Analyse my portfolio</button>
-          <button class="ai-quick" data-prompt="Which wishlist cards are closest to a good buying window? Should I lower or raise any of my targets?">Wishlist buy timing</button>
+          <button class="ai-quick" data-prompt="Go through my watchlist. Which cards should I buy now, which should I wait on, and which should I drop?">Go through my watchlist</button>
+          <button class="ai-quick" data-prompt="Are my watchlist targets sensible? Say which to raise or lower, and why.">Check my targets</button>
           <button class="ai-quick" data-prompt="What's the smartest spend${budgetHint || ' this week'} in the modern era?">Best spend${budgetHint || ' this week'}</button>
         </div>
       </div>`;
@@ -20173,8 +18710,8 @@ function aiGenerateFollowups(responseText, userText) {
       prompt: `Break down the full grading economics for ${cn} (${cs}): cost to grade, PSA 10 estimate, gem rate, and net profit if I sell graded on eBay.`,
     });
     suggestions.push({
-      label: 'Best grading candidates in my collection',
-      prompt: 'Which cards in my portfolio are the best PSA grading candidates right now? Rank by gem rate and PSA 10 upside, only include ones where grading makes financial sense.',
+      label: 'Best cards to buy raw and grade',
+      prompt: 'Which cards are the best to buy raw and send to PSA right now? Rank by gem rate and PSA 10 upside, only include ones where grading makes financial sense.',
     });
   }
 
@@ -20190,14 +18727,6 @@ function aiGenerateFollowups(responseText, userText) {
     });
   }
 
-  // Sell / exit
-  if (has('sell', 'exit', 'take profit', 'liquidate', 'offload')) {
-    suggestions.push({
-      label: 'Which portfolio cards to sell first?',
-      prompt: 'Looking at my portfolio, which cards have the strongest sell signal right now based on set maturity, ROI already achieved, and market timing? Be direct.',
-    });
-  }
-
   // Hold / long-term forecast
   if (has('hold', '5-year', '5 year', 'long-term', 'long term', 'forecast')) {
     if (card) suggestions.push({
@@ -20205,28 +18734,16 @@ function aiGenerateFollowups(responseText, userText) {
       prompt: `Show me the 5-year price forecast for ${cn} (${cs}) across expected, optimistic, and pessimistic scenarios. What's driving the spread?`,
     });
     suggestions.push({
-      label: 'Best long-term holds in my collection',
-      prompt: 'Rank my portfolio cards by long-term hold potential over 5 years. Which should I never sell and which should I rotate out?',
-    });
-  }
-
-  // Portfolio / P&L
-  if (has('portfolio', 'collection', 'total value', 'p&l', 'profit', 'loss')) {
-    suggestions.push({
-      label: 'Which are my weakest holds?',
-      prompt: 'Which cards in my portfolio have the worst long-term outlook or are most likely to underperform? Give me a clear ranking and what to do about each.',
-    });
-    suggestions.push({
-      label: 'What should I sell to free up budget?',
-      prompt: 'If I needed to free up £200–£500 from my portfolio without sacrificing the best long-term holds, what should I sell?',
+      label: 'Best long-term holds on my watchlist',
+      prompt: 'Rank my watchlist by five-year hold potential. Which is worth stretching for, and which should I drop?',
     });
   }
 
   // Wishlist
   if (has('wishlist', 'target price', 'want list', 'wanted')) {
     suggestions.push({
-      label: 'Which wishlist cards to buy first?',
-      prompt: 'Looking at my wishlist, which should I prioritise buying first and why? Consider set age, current pricing vs target, and growth potential.',
+      label: 'Which watchlist card first?',
+      prompt: 'Looking at my watchlist, which should I buy first and why? Consider set age, current pricing vs target, and growth potential.',
     });
   }
 
@@ -20234,7 +18751,7 @@ function aiGenerateFollowups(responseText, userText) {
   if (has('star', '5-star', '4-star', 'investment rating', 'tier')) {
     suggestions.push({
       label: 'Rank all 5-star cards by gem rate',
-      prompt: 'List all 5-star investment cards in my portfolio ordered by PSA 10 gem rate, highest first. Which are easiest to grade to PSA 10?',
+      prompt: 'List the 5-star cards ordered by PSA 10 gem rate, highest first. Which are easiest to grade to PSA 10?',
     });
     suggestions.push({
       label: "Best 5-star buys under my budget",
@@ -20277,8 +18794,8 @@ function aiGenerateFollowups(responseText, userText) {
   // General fallback
   if (suggestions.length < 2) {
     suggestions.push({
-      label: 'Analyse my portfolio',
-      prompt: 'Give me a full portfolio analysis: best holds, weakest links, top 3 action items.',
+      label: 'Go through my watchlist',
+      prompt: 'Go through my watchlist: buy now, wait, or drop, and the top 3 things to do.',
     });
     suggestions.push({
       label: 'Best spend this week',
@@ -20485,8 +19002,10 @@ async function _homeRecoPrefetch(all) {
     }
   }
 
-  // Rebuild reco tiles with live prices
-  _renderHomeReco(true);
+  // The scan read the old prices, so it has to run again before these show.
+  _recoCached = null;
+  if (_pageShown('pageIdeas') && _ideasTab === 'best') renderIdeasPage();
+  else if (_pageShown('pageHome')) renderHomeDashboard();
 }
 
 function _getRecoDismissed() {
@@ -20686,39 +19205,18 @@ function renderHomePullbacks() {
   if (!host || !group) return;
   let rows = [];
   try { rows = _homePullbacks(); } catch { rows = []; }
-  if (!rows.length) { group.style.display = 'none'; return; }
-  group.style.display = '';
+  group.style.display = rows.length ? '' : 'none';
+  if (!rows.length) return;
   const nBuy = rows.filter(r => r.buyNow).length;
-  if (sub) sub.textContent = `down ${PULLBACK_MIN_PCT}%+ over 90 days${nBuy ? ` · ★ ${nBuy} worth buying now` : ''}`;
-
-  host.innerHTML = rows.map(r => {
-    const img = _hiresUrl(getCardImg(r.card));
-    const t30 = r.p30 == null ? '' :
-      `<span class="pb-30 ${r.steadying ? 'pb-steady' : 'pb-falling'}">${r.p30 >= 0 ? '+' : ''}${r.p30.toFixed(0)}% 30d</span>`;
-    return `<div class="pb-row" data-id="${esc(r.card.i)}">
-      ${img ? `<img class="pb-img" src="${esc(img)}" alt="" loading="lazy" decoding="async" onerror="_onImgError(this)">`
-            : '<div class="pb-img"></div>'}
-      <div class="pb-main">
-        <div class="pb-name">${r.buyNow ? '<span class="pb-star" title="The fall has flattened and this was a card worth owning — it reads as a discount rather than a slide still running.">★</span>' : ''}${esc(r.card.n)}</div>
-        <div class="pb-set">${esc(r.card.s || '')}</div>
-      </div>
-      <div class="pb-right">
-        <div class="pb-price">${fmtGBPDirect(r.priceGBP)}</div>
-        <div class="pb-moves"><span class="pb-90">${r.p90.toFixed(0)}% 90d</span>${t30}</div>
-      </div>
-    </div>`;
-  }).join('');
-
-  if (!host._bound) {
-    host._bound = true;
-    host.addEventListener('click', e => {
-      const row = e.target.closest('[data-id]');
-      if (!row) return;
-      const b = document.querySelector('.page-nav-btn[data-page="predict"]');
-      if (b) b.click();
-      try { selectCard(row.dataset.id); } catch {}
-    });
-  }
+  if (sub) sub.textContent = `Down ${PULLBACK_MIN_PCT}% or more over 90 days${nBuy ? `, ${nBuy} worth buying now` : ''}`;
+  const shown = _ideasShowAll ? rows : rows.slice(0, _isOpenWidth() ? 3 : 1);
+  host.innerHTML = shown.map(r => `<div class="wl-row ${r.buyNow ? 'is-buy' : 'is-watch'}" data-id="${esc(r.card.i)}" role="link" tabindex="0">
+      ${_thumb(r.card)}
+      <div class="wl-main"><div class="wl-name">${esc(r.card.n)}${_langTag(r.card)}</div>
+        <div class="wl-sub"><span class="wl-why">${r.buyNow ? 'Fall has flattened' : r.steadying ? 'Steadying' : 'Still falling'}</span><span class="wl-set if-open">${esc(r.card.s || '')}</span></div></div>
+      <div class="wl-col if-open wl-move">${_moveHtml(r.p30)}<span class="wl-cap">30 days</span></div>
+      <div class="wl-col wl-now"><b>${fmtShort(r.priceGBP)}</b><span class="is-down">${r.p90.toFixed(0)}% in 90d</span></div>
+    </div>`).join('');
 }
 
 function _convictionTier(signal, score, upsidePct, gemScore) {
@@ -20734,13 +19232,6 @@ function _convictionTier(signal, score, upsidePct, gemScore) {
 }
 
 const _TIER_RANK  = { 'must-buy': 4, 'buy': 3, 'worth-holding': 2, 'buy-if-pc': 1, 'skip': 0 };
-const _TIER_LABEL = {
-  'must-buy':     'Must buy',
-  'buy':          'Buy',
-  'worth-holding':'Worth holding',
-  'buy-if-pc':    'Buy if cheap',
-  'skip':         'Skip',
-};
 
 // Single-pass reco builder. Returns all five curated lists at once so the
 // expensive card-loop + computeHoldCore work is only done once per rebuild.
@@ -21027,818 +19518,14 @@ function buildAllHomeRecos() {
   };
 }
 
-const _CONV_PCT = {'must-buy': 88, 'buy': 73, 'worth-holding': 56, 'buy-if-pc': 41, 'skip': 22};
-
-function _recoSigTags(r) {
-  const tags = [];
-  if (r.signal === 'STRONG BUY') tags.push({l: 'STRONG BUY', c: 'rtag-g'});
-  else if (r.signal === 'BUY')   tags.push({l: 'BUY', c: 'rtag-g'});
-  else if (r.signal === 'SELL')  tags.push({l: 'SELL', c: 'rtag-r'});
-  const fx2 = (typeof fxRate === 'number' && fxRate > 0) ? fxRate : 0.79;
-  if ((r.card.p10 || 0) > 0 && r.marketGBP > 0) {
-    const ratio = (r.card.p10 * fx2) / r.marketGBP;
-    if (ratio >= 2.5) tags.push({l: 'GRADE ROI', c: 'rtag-g'});
-  }
-  if ((r.card.g || 0) * 100 >= 30) tags.push({l: 'POPULATION', c: 'rtag-g'});
-  if (r.upsidePct > 10) tags.push({l: 'PRICE TREND', c: 'rtag-g'});
-  if (r.gemScore >= 2.0) tags.push({l: 'UNDERVALUED', c: 'rtag-y'});
-  return tags.slice(0, 3).map(t => `<span class="reco-stag ${t.c}">${t.l}</span>`).join('');
-}
-
-function _recoTileHtml(r) {
-  const id = r.card.i;
-  const imgSrc = (typeof getCardImg === 'function') ? getCardImg(r.card) : '';
-  const img = imgSrc
-    ? `<img class="home-card-art" src="${esc(imgSrc)}" alt="" loading="lazy" decoding="async" onerror="this.style.opacity='0.15'">`
-    : `<div class="home-card-art"></div>`;
-  const manual = r.manualPrice ? `<span class="reco-manual-tag">manual</span>` : '';
-  const gem = r.gemScore >= 2.0 ? `<span class="reco-gem-tag">overlooked</span>` : '';
-  const upside = r.upsidePct > 5
-    ? `<span class="reco-upside pos">+${r.upsidePct.toFixed(0)}% upside</span>`
-    : `<span class="reco-upside">${esc(r.card.s || '')}</span>`;
-  const watchTitle = r.onWatchlist ? 'On watchlist' : 'Add to watchlist';
-  const watchCls   = r.onWatchlist ? 'reco-watch reco-watch-active' : 'reco-watch';
-  const tier = r.convictionTier || 'buy';
-  const tierLabel = _TIER_LABEL[tier] || 'Buy';
-  const conv = _CONV_PCT[tier] || 60;
-  const pipBtn1 = `<button class="home-pip-trigger" data-pip-id="${esc(id)}" data-pip-img="${esc(imgSrc || '')}" aria-label="Quick view" title="Quick view">⤢</button>`;
-  let gradeLadder1 = '';
-  const p10USD1 = r.card.p10 || 0;
-  if (p10USD1 > 0) {
-    gradeLadder1 = `<div class="reco-grade-ladder">` +
-      `<span class="reco-grade-pip">P9 ${fmtGBP(p10USD1 * PSA_RATIOS[9])}</span>` +
-      `<span class="reco-grade-pip">P10 ${fmtGBP(p10USD1)}</span>` +
-      `</div>`;
-  }
-  const tasteChip = r.tasteScore != null
-    ? `<span class="taste-badge ${r.tasteScore >= TASTE_AUTO_ADD ? 'taste-hi' : r.tasteScore >= 45 ? 'taste-mid' : 'taste-lo'}" title="Likelihood you'd want this${r.tasteReasons?.length ? ' — ' + r.tasteReasons.join(', ') : ''}">◆ ${r.tasteScore}%</span>`
-    : '';
-  const forYou = r.tasteAdded ? `<span class="reco-foryou-tag">For you</span>` : '';
-  // Why it climbed the list. A rank nudge with no visible reason is the thing
-  // the estimate work was about — say what moved it.
-  const dipChip = r.dip
-    ? `<span class="reco-dip reco-dip-${r.dip.tone}" title="${esc(r.dip.label)}. Down ${Math.abs(r.dip.pct90).toFixed(0)}% over 90 days${r.dip.pct30 != null ? `, ${r.dip.pct30 >= 0 ? '+' : ''}${r.dip.pct30.toFixed(0)}% over 30` : ''} on Collectr's series. The card has not changed; the price has.">↓${Math.abs(r.dip.pct90).toFixed(0)}% 90d</span>`
-    : '';
-  const sigTags = _recoSigTags(r);
-  return `<div class="home-card-tile reco-tile${r.tasteAdded ? ' reco-tile-foryou' : ''}" data-id="${esc(id)}">
-    ${img}
-    <span class="home-card-signal reco-tier reco-tier-${esc(tier)}">${esc(tierLabel)}</span>
-    ${pipBtn1}
-    <div class="reco-actions">
-      <button class="reco-btn reco-dismiss" data-id="${esc(id)}" title="Not interested">✕</button>
-      <button class="reco-btn reco-wish" data-id="${esc(id)}" title="Add to wishlist">♡</button>
-      <button class="reco-btn ${watchCls}" data-id="${esc(id)}" title="${watchTitle}">◎</button>
-      <a class="reco-btn home-card-newtab" href="?card=${esc(id)}" target="_blank" rel="noopener" title="Open in new tab">↗</a>
-    </div>
-    <div class="home-card-info">
-      <div class="home-card-name">${esc(r.card.n)}</div>
-      <div class="home-card-price">${fmtGBPDirect(r.marketGBP)}${manual}${gem}</div>
-      <div class="home-card-sub">${upside}${dipChip}${tasteChip}${forYou}</div>
-      ${sigTags ? `<div class="reco-tags">${sigTags}</div>` : ''}
-      <div class="reco-conviction-row"><span class="reco-conv-label">CONVICTION</span><span class="reco-conv-pct">${conv}%</span></div>
-      ${_cardScoreBadgeHtml(r.card)}
-      ${gradeLadder1}
-    </div>
-  </div>`;
-}
-
-function _recoStrategyTileHtml(r) {
-  const id = r.card.i;
-  const imgSrc = (typeof getCardImg === 'function') ? getCardImg(r.card) : '';
-  const img = imgSrc
-    ? `<img class="home-card-art" src="${esc(imgSrc)}" alt="" loading="lazy" decoding="async" onerror="this.style.opacity='0.15'">`
-    : `<div class="home-card-art"></div>`;
-  const manual = r.manualPrice ? `<span class="reco-manual-tag">manual</span>` : '';
-  const gem    = r.gemScore >= 2.0 ? `<span class="reco-gem-tag">overlooked</span>` : '';
-  const roi    = r.strategyRoi !== undefined ? Math.round(r.strategyRoi) : 0;
-  const profit = r.strategyProfitGBP !== undefined ? fmtGBPDirect(r.strategyProfitGBP) : '';
-  const roiLine = roi > 0
-    ? `<span class="reco-upside pos">+${roi}% ROI · ${profit} profit (5yr)</span>`
-    : `<span class="reco-upside">${esc(r.card.s || '')}</span>`;
-  const watchTitle = r.onWatchlist ? 'On watchlist' : 'Add to watchlist';
-  const watchCls   = r.onWatchlist ? 'reco-watch reco-watch-active' : 'reco-watch';
-  const displayPrice = r.strategyToday || r.marketGBP;
-  const tier = r.convictionTier || 'buy';
-  const tierLabel = _TIER_LABEL[tier] || 'Buy';
-  const conv2 = _CONV_PCT[tier] || 60;
-  const pipBtn2 = `<button class="home-pip-trigger" data-pip-id="${esc(id)}" data-pip-img="${esc(imgSrc || '')}" aria-label="Quick view" title="Quick view">⤢</button>`;
-  let gradeLadder = '';
-  const p10USD = r.card.p10 || 0;
-  if (p10USD > 0) {
-    const _fx = (typeof fxRate === 'number' && fxRate > 0) ? fxRate : 0.79;
-    const rawGBP = r.marketGBP;
-    gradeLadder = `<div class="reco-grade-ladder">` +
-      `<span class="reco-grade-pip">Raw ${fmtGBPDirect(rawGBP)}</span>` +
-      `<span class="reco-grade-pip">P8 ${fmtGBP(p10USD * PSA_RATIOS[8])}</span>` +
-      `<span class="reco-grade-pip">P9 ${fmtGBP(p10USD * PSA_RATIOS[9])}</span>` +
-      `<span class="reco-grade-pip">P10 ${fmtGBP(p10USD)}</span>` +
-      `</div>`;
-  }
-  const sigTags2 = _recoSigTags(r);
-  return `<div class="home-card-tile reco-tile" data-id="${esc(id)}">
-    ${img}
-    <span class="home-card-signal reco-tier reco-tier-${esc(tier)}">${esc(tierLabel)}</span>
-    ${pipBtn2}
-    <div class="reco-actions">
-      <button class="reco-btn reco-dismiss" data-id="${esc(id)}" title="Not interested">✕</button>
-      <button class="reco-btn reco-wish" data-id="${esc(id)}" title="Add to wishlist">♡</button>
-      <button class="reco-btn ${watchCls}" data-id="${esc(id)}" title="${watchTitle}">◎</button>
-      <a class="reco-btn home-card-newtab" href="?card=${esc(id)}" target="_blank" rel="noopener" title="Open in new tab">↗</a>
-    </div>
-    <div class="home-card-info">
-      <div class="home-card-name">${esc(r.card.n)}</div>
-      <div class="home-card-price">${fmtGBPDirect(displayPrice)}${manual}${gem}</div>
-      <div class="home-card-sub">${roiLine}</div>
-      ${sigTags2 ? `<div class="reco-tags">${sigTags2}</div>` : ''}
-      <div class="reco-conviction-row"><span class="reco-conv-label">CONVICTION</span><span class="reco-conv-pct">${conv2}%</span></div>
-      ${gradeLadder}
-    </div>
-  </div>`;
-}
-
-function _recoListClick(e) {
-  // View all button
-  const viewAllBtn = e.target.closest('.reco-view-all-btn');
-  if (viewAllBtn) {
-    const section = viewAllBtn.dataset.recoSection;
-    if (_recoCached && _recoCached[section]) {
-      const titles = { general: 'All Recommendations', raw: 'Buy Raw', psa8: 'Buy PSA 8', psa9: 'Buy PSA 9', psa10: 'Buy PSA 10' };
-      _openRecoViewAll(titles[section] || 'Recommendations', _recoCached[section]);
-    }
-    return;
-  }
-  // Dismiss
-  const dismissBtn = e.target.closest('.reco-dismiss');
-  if (dismissBtn) {
-    e.stopPropagation();
-    const id = dismissBtn.dataset.id;
-    const tile = dismissBtn.closest('.home-card-tile') || dismissBtn.closest('.hva-row');
-    if (tile) { tile.style.transition = 'transform 0.2s,opacity 0.2s'; tile.style.transform = 'scale(0.8)'; tile.style.opacity = '0'; }
-    setTimeout(() => { _dismissReco(id); _renderHomeReco(true); }, 200);
-    return;
-  }
-  // Wishlist
-  const wishBtn = e.target.closest('.reco-wish');
-  if (wishBtn) {
-    e.stopPropagation();
-    const id = wishBtn.dataset.id;
-    const card = getCardById(id);
-    if (card && !wishlist.some(w => w.id === id)) {
-      const currentUSD = (typeof getCurrentPrice === 'function') ? getCurrentPrice(card) : 0;
-      const currentGBP = usdToGbp(currentUSD);
-      wishlist.push({
-        id, name: card.n, set: card.s, lang: card.lang || 'EN',
-        img: getCardImg(card),
-        addedDate: new Date().toISOString(),
-        addedPriceGBP: currentGBP,
-        targetGBP: +(currentGBP * 0.85).toFixed(2),
-      });
-      saveWishlist();
-      wishBtn.textContent = '♥'; wishBtn.title = 'On wishlist';
-      wishBtn.style.background = 'rgba(232,182,52,0.85)'; wishBtn.style.color = '#1a1200';
-      _recoCached = null;
-      setTimeout(() => _renderHomeReco(true), 500);
-    }
-    return;
-  }
-  // Watchlist
-  const watchBtn = e.target.closest('.reco-watch');
-  if (watchBtn) {
-    e.stopPropagation();
-    const id = watchBtn.dataset.id;
-    const card = getCardById(id);
-    if (card && !watchlist.some(w => w.id === id)) {
-      const pull = 7.65;
-      const des = (typeof autoFillDesirability === 'function') ? autoFillDesirability(card, pull).total : 50;
-      const sig = (typeof computeSignal === 'function') ? computeSignal(card, pull, des) : null;
-      watchlist.push({
-        id, name: card.n, set: card.s, lang: card.lang || 'EN',
-        img: getCardImg(card),
-        addedAt: new Date().toISOString(),
-        addedSignal: sig?.signal || 'BUY', addedScore: sig?.score || 0,
-        addedPriceUSD: (typeof getCurrentPrice === 'function') ? getCurrentPrice(card) : 0,
-        lastNotifiedSignal: sig?.signal || 'BUY',
-        lastNotifiedAt: new Date().toISOString(),
-      });
-      saveWatchlist();
-      watchBtn.textContent = '◉'; watchBtn.title = 'On watchlist';
-      watchBtn.style.background = 'rgba(61,214,140,0.85)'; watchBtn.style.color = '#072215';
-      _recoCached = null;
-      setTimeout(() => _renderHomeReco(true), 500);
-    }
-    return;
-  }
-  // Tile click → open card (skip reco action buttons, PiP, and new-tab link)
-  const tile = e.target.closest('.home-card-tile');
-  if (tile && !e.target.closest('.reco-btn') && !e.target.closest('.home-pip-trigger') && !e.target.closest('.home-card-newtab')) _homeItemClick(tile.dataset.id);
-}
-
-const _STRAT_SECTIONS = [
-  { key: 'raw',  listId: 'homeRecoBuyRawList', countId: 'homeRecoBuyRawCount' },
-  { key: 'psa8', listId: 'homeRecoPsa8List',   countId: 'homeRecoPsa8Count'   },
-  { key: 'psa9', listId: 'homeRecoPsa9List',   countId: 'homeRecoPsa9Count'   },
-  { key: 'psa10',listId: 'homeRecoPsa10List',  countId: 'homeRecoPsa10Count'  },
-];
-
-function _bindRecoHandler(el) {
-  if (el && !el._recoHandlerBound) {
-    el.addEventListener('click', _recoListClick);
-    el._recoHandlerBound = true;
-  }
-}
-
 let _recoBuildPending = false;   // an idle-time scan is already queued
-let _topPicksPending = false;    // Top Picks is waiting on that scan
-function _renderHomeReco(forceRebuild) {
-  const list = $('homeRecoList');
-  if (!list) return;
-  _bindRecoHandler(list);
-  _STRAT_SECTIONS.forEach(s => _bindRecoHandler($(s.listId)));
-
-  if (forceRebuild) _recoCached = null;
-
-  if (!_recoCached) {
-    // One scan at a time. Home renders from several startup paths in quick
-    // succession, and each used to queue its own full pass over the catalogue.
-    if (_recoBuildPending) return;
-    _recoBuildPending = true;
-    list.innerHTML = '<div class="home-empty">Scanning…</div>';
-    _STRAT_SECTIONS.forEach(s => { const el = $(s.listId); if (el) el.innerHTML = '<div class="home-empty">Scanning…</div>'; });
-    // Run scan during browser idle time so the page appears immediately.
-    // Safari doesn't support requestIdleCallback; fall back to a 1ms timeout
-    // which still yields to the paint task before the scan begins.
-    const _ric = typeof requestIdleCallback === 'function'
-      ? f => requestIdleCallback(f, { timeout: 3000 })
-      : f => setTimeout(f, 1);
-    _ric(() => {
-      _recoBuildPending = false;
-      // Top Picks may have built the same scan in the meantime — share it.
-      const all = _recoCached || buildAllHomeRecos();
-      if (!_recoCached) _recoCached = { ...all, ts: Date.now() };
-      if (_topPicksPending) { try { _renderHomeTopPicks(); } catch {} }
-      _renderHomeRecoResults(all.general, list, $('homeRecoCount'));
-      _STRAT_SECTIONS.forEach(s => _renderHomeRecoStratResults(all[s.key], $(s.listId), $(s.countId), s.key));
-      _renderRecoConsiderGrading(all.general);
-      // Fetch live prices for top reco cards so PSA10 tiles don't show stale static prices
-      _homeRecoPrefetch(all);
-    });
-  } else {
-    _renderHomeRecoResults(_recoCached.general, list, $('homeRecoCount'));
-    _STRAT_SECTIONS.forEach(s => _renderHomeRecoStratResults(_recoCached[s.key], $(s.listId), $(s.countId), s.key));
-    _renderRecoConsiderGrading(_recoCached.general);
-  }
-}
-
-const RECO_HOME_LIMIT = 5;
-
-function _recoViewAllTile(section, total) {
-  return `<div class="reco-view-all-tile"><button class="reco-view-all-btn" data-reco-section="${section}">View all ${total} ↗</button></div>`;
-}
-
-function _renderHomeRecoResults(results, list, countEl) {
-  if (!list) return;
-  if (countEl) countEl.textContent = results.length;
-  if (!results.length) {
-    list.innerHTML = '<div class="home-empty">No new recommendations right now — all BUY signals are already in your collection or wishlist.</div>';
-    return;
-  }
-  const shown = results.slice(0, RECO_HOME_LIMIT);
-  const extra = results.length > RECO_HOME_LIMIT ? _recoViewAllTile('general', results.length) : '';
-  list.innerHTML = shown.map(_recoTileHtml).join('') + extra;
-}
-
-function _renderHomeRecoStratResults(results, list, countEl, sectionKey) {
-  if (!list) return;
-  if (countEl) countEl.textContent = results.length;
-  if (!results.length) {
-    list.innerHTML = '<div class="home-empty">No cards match this strategy right now — check back after prices refresh.</div>';
-    return;
-  }
-  const shown = results.slice(0, RECO_HOME_LIMIT);
-  const extra = results.length > RECO_HOME_LIMIT ? _recoViewAllTile(sectionKey || 'raw', results.length) : '';
-  list.innerHTML = shown.map(_recoStrategyTileHtml).join('') + extra;
-}
 
 // ── Home "View All" modal ─────────────────────────────────────
-let _hvaItems    = [];  // [{id, name, img, price, priceRaw, sub, signal, sigClass, score}]
-let _hvaTitle    = '';
-let _hvaSortMode = 'signal';
 
-function openHomeViewAll(title, items) {
-  _hvaTitle    = title;
-  _hvaItems    = items;
-  _hvaSortMode = 'signal';
-  const modal   = $('hvaModal');
-  const overlay = $('hvaOverlay');
-  const search  = $('hvaSearch');
-  const titleEl = $('hvaTitle');
-  if (titleEl) titleEl.textContent = title;
-  if (search) search.value = '';
-  document.querySelectorAll('.hva-sort-btn').forEach(b => b.classList.toggle('active', b.dataset.hvaSort === 'signal'));
-  if (modal)   { modal.style.display   = 'flex'; modal.setAttribute('aria-hidden',   'false'); }
-  if (overlay) { overlay.style.display = 'block'; overlay.setAttribute('aria-hidden', 'false'); }
-  document.body.style.overflow = 'hidden';
-  renderHvaGrid('');
-  setTimeout(() => search?.focus(), 60);
-}
-function closeHomeViewAll() {
-  const modal   = $('hvaModal');
-  const overlay = $('hvaOverlay');
-  const search  = $('hvaSearch');
-  if (modal)   { modal.style.display   = 'none'; modal.setAttribute('aria-hidden',   'true'); }
-  if (overlay) { overlay.style.display = 'none'; overlay.setAttribute('aria-hidden', 'true'); }
-  document.body.style.overflow = '';
-  if (search) search.oninput = null;
-}
 
-// Compact list row for reco view-all (ranked, with inline action buttons)
-function _recoViewRow(r, i) {
-  const id     = r.card.i;
-  const imgSrc = (typeof getCardImg === 'function') ? getCardImg(r.card) : '';
-  const img    = imgSrc
-    ? `<img class="hva-row-img" src="${esc(imgSrc)}" alt="" loading="lazy" decoding="async" onerror="this.style.opacity='0.15'">`
-    : `<div class="hva-row-img"></div>`;
-  const price  = r.strategyToday || r.marketGBP;
-  const sub    = r.strategyRoi > 0
-    ? `+${Math.round(r.strategyRoi)}% ROI`
-    : (r.upsidePct > 1 ? `+${Math.round(r.upsidePct)}% upside` : '');
-  const tier      = r.convictionTier || 'buy';
-  const tierLabel = _TIER_LABEL[tier] || 'Buy';
-  return `<div class="hva-row" data-id="${esc(id)}">
-    <div class="hva-row-rank">${i + 1}</div>
-    ${img}
-    <div class="hva-row-body">
-      <div class="hva-row-name">${esc(r.card.n)}</div>
-      <div class="hva-row-set">${esc(r.card.s || '')}</div>
-      <span class="hva-row-sig reco-tier reco-tier-${esc(tier)}">${esc(tierLabel)}</span>
-    </div>
-    <div class="hva-row-right">
-      <div class="hva-row-price">${price > 0 ? fmtGBPDirect(price) : '—'}</div>
-      ${sub ? `<div class="hva-row-sub">${esc(sub)}</div>` : ''}
-    </div>
-    <button class="home-pip-trigger" data-pip-id="${esc(id)}" data-pip-img="${esc(imgSrc || '')}" aria-label="Quick view">⤢</button>
-    <div class="hva-row-acts">
-      <button class="hva-row-act reco-dismiss" data-id="${esc(id)}" title="Not interested">✕</button>
-      <button class="hva-row-act reco-wish"    data-id="${esc(id)}" title="Add to wishlist">♡</button>
-      <button class="hva-row-act reco-watch"   data-id="${esc(id)}" title="Watch">◎</button>
-    </div>
-  </div>`;
-}
 
-function _openRecoViewAll(title, results) {
-  const modal   = $('hvaModal');
-  const overlay = $('hvaOverlay');
-  const grid    = $('hvaGrid');
-  const titleEl = $('hvaTitle');
-  const countEl = $('hvaCount');
-  const search  = $('hvaSearch');
-  if (!modal || !grid) return;
-  if (titleEl) titleEl.textContent = title;
-  if (search) search.value = '';
-
-  function _render(q) {
-    const lq = (q || '').trim().toLowerCase();
-    const items = lq
-      ? results.filter(r => r.card.n.toLowerCase().includes(lq) || (r.card.s || '').toLowerCase().includes(lq))
-      : results;
-    if (countEl) countEl.textContent = `${items.length} card${items.length !== 1 ? 's' : ''}`;
-    grid.innerHTML = items.length
-      ? items.map(_recoViewRow).join('')
-      : `<div class="hva-empty">${lq ? 'No cards match that search.' : 'Nothing here yet.'}</div>`;
-    _bindRecoHandler(grid);
-    grid.querySelectorAll('.hva-row').forEach(row => {
-      row.addEventListener('click', e => {
-        if (e.target.closest('.hva-row-acts') || e.target.closest('.home-pip-trigger')) return;
-        const img = row.querySelector('img.hva-row-img');
-        openHomePip(row.dataset.id, img?.src || '');
-      });
-    });
-  }
-  _render('');
-  if (search) search.oninput = () => _render(search.value);
-  if (modal)   { modal.style.display = 'flex'; modal.setAttribute('aria-hidden', 'false'); }
-  if (overlay) { overlay.style.display = 'block'; overlay.setAttribute('aria-hidden', 'false'); }
-  document.body.style.overflow = 'hidden';
-  setTimeout(() => search?.focus(), 60);
-}
-
-// Compact list row for collection / wishlist / watchlist view-all
-function _hvaSortItems(items) {
-  const sigScore = s => s === 'STRONG BUY' ? 4 : s === 'BUY' ? 2 : s === 'SELL' ? -2 : 0;
-  const arr = [...items];
-  if (_hvaSortMode === 'signal') {
-    arr.sort((a, b) => ((b.score ?? sigScore(b.signal)) - (a.score ?? sigScore(a.signal))) || a.name.localeCompare(b.name));
-  } else if (_hvaSortMode === 'price-desc') {
-    arr.sort((a, b) => (b.priceRaw || 0) - (a.priceRaw || 0));
-  } else if (_hvaSortMode === 'price-asc') {
-    arr.sort((a, b) => (a.priceRaw || 0) - (b.priceRaw || 0));
-  } else if (_hvaSortMode === 'name') {
-    arr.sort((a, b) => a.name.localeCompare(b.name));
-  }
-  return arr;
-}
-
-function renderHvaGrid(query) {
-  const grid    = $('hvaGrid');
-  const countEl = $('hvaCount');
-  if (!grid) return;
-  const q = (query || '').trim().toLowerCase();
-  const matched = q
-    ? _hvaItems.filter(it => it.name.toLowerCase().includes(q) || (it.sub || '').toLowerCase().includes(q))
-    : _hvaItems;
-  const filtered = _hvaSortItems(matched);
-  if (countEl) countEl.textContent = `${filtered.length} card${filtered.length !== 1 ? 's' : ''}`;
-  if (!filtered.length) {
-    grid.innerHTML = `<div class="hva-empty">${q ? 'No cards match that search.' : 'Nothing here yet.'}</div>`;
-    return;
-  }
-  grid.innerHTML = filtered.map(it => {
-    const img = it.img
-      ? `<img class="hva-row-img" src="${esc(it.img)}" alt="" loading="lazy" decoding="async" onerror="this.style.opacity='0'">`
-      : `<div class="hva-row-img"></div>`;
-    const sig = it.sigClass && it.signal
-      ? `<span class="hva-row-sig ${esc(it.sigClass)}">${esc(it.signal)}</span>` : '';
-    const pip = it.id
-      ? `<button class="home-pip-trigger" data-pip-id="${esc(it.id)}" data-pip-img="${esc(it.img || '')}" aria-label="Quick view">⤢</button>`
-      : '';
-    return `<div class="hva-row" data-id="${esc(it.id)}">
-      ${img}
-      <div class="hva-row-body">
-        <div class="hva-row-name">${esc(it.name)}</div>
-        <div class="hva-row-set">${esc(it.sub || '')}</div>
-        ${sig}
-      </div>
-      <div class="hva-row-right">
-        <div class="hva-row-price">${it.price || '—'}</div>
-      </div>
-      ${pip}
-    </div>`;
-  }).join('');
-  grid.querySelectorAll('.hva-row').forEach(row => {
-    row.addEventListener('click', e => {
-      if (e.target.closest('.hva-row-acts') || e.target.closest('.home-pip-trigger')) return;
-      const img = row.querySelector('img.hva-row-img');
-      openHomePip(row.dataset.id, img?.src || '');
-    });
-  });
-}
-function _buildWishlistItems() {
-  const maxBudget = getMaxBudgetGBP();
-  const fx = (typeof fxRate === 'number' && fxRate > 0) ? fxRate : 0.79;
-  return wishlist.flatMap(w => {
-    const card = getCardById(w.id);
-    if (!card) return [];
-    const hc = computeHoldCore(card);
-    const budgetPick = hc.ok ? _bestInBudgetPick(card, maxBudget, fx) : null;
-    const cached = getCachedPrice(w.id) || getLastKnownPrice(w.id);
-    const usd = (budgetPick ? null : cached) ? (cached.pcUngraded || cached.market || cached.mid || card.p) : card.p;
-    const displayGBP = budgetPick ? budgetPick.displayGBP : usdToGbp(usd) || 0;
-    const target = w.targetGBP || 0;
-    let pull = 7.65;
-    if (setsData?.[card.sc]) {
-      const r = setsData[card.sc].rarities?.[card.rc];
-      if (r?.pullRate > 0) pull = Math.round(1 / r.pullRate) * r.count / 100;
-    }
-    const sig = computeSignal(card, pull, autoFillDesirability(card, pull).total);
-    let signal = sig?.signal || 'HOLD';
-    let sigClass = signal === 'STRONG BUY' ? 'sig-strong-buy' : signal === 'BUY' ? 'sig-buy' : signal === 'SELL' ? 'sig-sell' : 'sig-hold';
-    const score = sig?.score ?? 0;
-    const targetPart = target > 0 ? `Target: ${fmtGBPDirect(target)}` : w.set;
-    const sub = [targetPart, budgetPick ? budgetPick.stratLabel : ''].filter(Boolean).join(' · ');
-    return [{ id: w.id, name: w.name, img: w.img, price: displayGBP > 0 ? fmtGBPDirect(displayGBP) : '—', priceRaw: displayGBP, sub, signal, sigClass, score }];
-  });
-}
-function _buildWatchlistItems() {
-  const maxBudget = getMaxBudgetGBP();
-  const fx = (typeof fxRate === 'number' && fxRate > 0) ? fxRate : 0.79;
-  const alerts = (typeof computeActiveAlerts === 'function') ? computeActiveAlerts() : [];
-  const alertMap = Object.fromEntries(alerts.map(a => [a.id, a]));
-  return watchlist.flatMap(w => {
-    const card = getCardById(w.id);
-    if (!card) return [];
-    const hc = computeHoldCore(card);
-    const budgetPick = hc.ok ? _bestInBudgetPick(card, maxBudget, fx) : null;
-    const cached = getCachedPrice(w.id) || getLastKnownPrice(w.id);
-    const usd = (budgetPick ? null : cached) ? (cached.pcUngraded || cached.market || cached.mid || card.p) : card.p;
-    const displayGBP = budgetPick ? budgetPick.displayGBP : usdToGbp(usd) || 0;
-    const a = alertMap[w.id];
-    const signal = a ? a.signal : (w.addedSignal || '—');
-    const sc = signal === 'STRONG BUY' ? 'sig-strong-buy' : signal === 'BUY' ? 'sig-buy' : signal === 'SELL' ? 'sig-sell' : 'sig-hold';
-    const score = a?.score ?? 0;
-    const sub = [w.set, budgetPick ? budgetPick.stratLabel : ''].filter(Boolean).join(' · ');
-    return [{ id: w.id, name: w.name, img: w.img, price: displayGBP > 0 ? fmtGBPDirect(displayGBP) : '—', priceRaw: displayGBP, sub, signal, sigClass: sc, score }];
-  });
-}
-function setupHomeViewAll() {
-  $('hvaClose')?.addEventListener('click', closeHomeViewAll);
-  $('hvaOverlay')?.addEventListener('click', closeHomeViewAll);
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && $('hvaModal')?.style.display !== 'none') closeHomeViewAll();
-  });
-  let _hvaSearchTimer;
-  $('hvaSearch')?.addEventListener('input', e => {
-    clearTimeout(_hvaSearchTimer);
-    _hvaSearchTimer = setTimeout(() => renderHvaGrid(e.target.value), 120);
-  });
-  document.querySelectorAll('.hva-sort-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      _hvaSortMode = btn.dataset.hvaSort;
-      document.querySelectorAll('.hva-sort-btn').forEach(b => b.classList.toggle('active', b === btn));
-      renderHvaGrid($('hvaSearch')?.value || '');
-    });
-  });
-}
-
-const _scrollRowJobs = new Set();
-let _scrollRowRaf = 0;
-function _scrollRowSchedule(job) {
-  _scrollRowJobs.add(job);
-  if (_scrollRowRaf) return;
-  _scrollRowRaf = requestAnimationFrame(() => {
-    _scrollRowRaf = 0;
-    const jobs = [..._scrollRowJobs];
-    _scrollRowJobs.clear();
-    const sizes = jobs.map(j => j.measure());       // all reads first
-    jobs.forEach((j, i) => j.apply(sizes[i]));      // then all writes
-  });
-}
-
-function setupHomeScrollControls() {
-  document.querySelectorAll('.home-section-wrap').forEach(wrap => {
-    const row = wrap.querySelector('.home-scroll-row');
-    if (!row) return;
-    const hd = wrap.querySelector('.home-section-hd');
-
-    if (hd && !hd.querySelector('.home-scroll-arrows')) {
-      const arrows = document.createElement('div');
-      arrows.className = 'home-scroll-arrows';
-      arrows.innerHTML =
-        '<button class="home-scroll-btn prev" aria-label="Scroll left">‹</button>' +
-        '<button class="home-scroll-btn next" aria-label="Scroll right">›</button>';
-      const viewAll = hd.querySelector('.home-view-all');
-      if (viewAll) hd.insertBefore(arrows, viewAll);
-      else hd.appendChild(arrows);
-    }
-
-    if (!wrap.querySelector('.home-scroll-bar')) {
-      const bar = document.createElement('div');
-      bar.className = 'home-scroll-bar';
-      bar.setAttribute('aria-hidden', 'true');
-      bar.innerHTML = '<div class="home-scroll-thumb"></div>';
-      row.insertAdjacentElement('afterend', bar);
-    }
-
-    const prev  = hd?.querySelector('.home-scroll-btn.prev');
-    const next  = hd?.querySelector('.home-scroll-btn.next');
-    const bar   = wrap.querySelector('.home-scroll-bar');
-    const thumb = wrap.querySelector('.home-scroll-thumb');
-
-    // Measure, then write, once per frame for all rows together. Each row used
-    // to read its size, write styles, then read the bar's width — forcing a
-    // fresh layout per row, on every scroll event and every list re-render.
-    const measure = () => ({
-      sl: row.scrollLeft, sw: row.scrollWidth, cw: row.clientWidth,
-      barW: bar ? bar.offsetWidth : 0,
-    });
-    const apply = ({ sl, sw, cw, barW }) => {
-      if (prev) prev.disabled = sl <= 2;
-      if (next) next.disabled = sl >= sw - cw - 2;
-      if (!thumb || !bar) return;
-      const ratio = cw / sw;
-      bar.style.opacity = ratio >= 1 ? '0' : '1';
-      bar.style.pointerEvents = ratio >= 1 ? 'none' : 'auto';
-      const thumbW = Math.max(36, ratio * barW);
-      const thumbX = sw > cw ? (sl / (sw - cw)) * (barW - thumbW) : 0;
-      thumb.style.width = thumbW + 'px';
-      thumb.style.transform = 'translateX(' + thumbX + 'px)';
-    };
-    const job = { measure, apply };
-    const update = () => _scrollRowSchedule(job);
-
-    const step = () => Math.round(row.clientWidth * 0.75);
-    if (prev) prev.addEventListener('click', () => row.scrollBy({ left: -step(), behavior: 'smooth' }));
-    if (next) next.addEventListener('click', () => row.scrollBy({ left:  step(), behavior: 'smooth' }));
-
-    row.addEventListener('scroll', update, { passive: true });
-
-    if (thumb && bar) {
-      let dragging = false, startX = 0, startScroll = 0;
-      thumb.addEventListener('pointerdown', e => {
-        dragging = true;
-        startX = e.clientX;
-        startScroll = row.scrollLeft;
-        thumb.classList.add('dragging');
-        thumb.setPointerCapture(e.pointerId);
-        e.preventDefault();
-      });
-      thumb.addEventListener('pointermove', e => {
-        if (!dragging) return;
-        const { scrollWidth: sw, clientWidth: cw } = row;
-        const scale = (sw - cw) / Math.max(1, bar.offsetWidth - thumb.offsetWidth);
-        row.scrollLeft = startScroll + (e.clientX - startX) * scale;
-      });
-      const endDrag = () => { dragging = false; thumb.classList.remove('dragging'); };
-      thumb.addEventListener('pointerup', endDrag);
-      thumb.addEventListener('pointercancel', endDrag);
-    }
-
-    update();
-    new MutationObserver(update).observe(row, { childList: true });
-  });
-}
-
-function _renderHomeAcePicks() {
-  const wrap = $('homeAcePicksWrap');
-  const list = $('homeAcePicksList');
-  if (!wrap || !list) return;
-
-  if (!portfolio.length || !cardData) { wrap.style.display = 'none'; return; }
-
-  const fx    = (typeof fxRate === 'number' && fxRate > 0) ? fxRate : 0.79;
-  const grade = ACE_FEE_STANDARD_GBP;   // £18
-  const label = ACE_FEE_LABEL_GBP;      // £3
-  const ship  = ACE_FEE_SHIPPING_GBP;   // £7.99 shared across whole batch
-
-  // Score each portfolio card
-  const scored = portfolio.map(p => {
-    const dbCard = getCardById(p.id);
-    if (!dbCard) return null;
-    const cached = getCachedPrice(p.id);
-
-    // ACE 10 price: prefer direct pcAce10 from cache, fall back to PSA 10 × 0.80
-    let ace10GBP = 0, fromDirectPC = false;
-    if (cached?.pcAce10 > 0) {
-      ace10GBP = cached.pcAce10 * fx;
-      fromDirectPC = true;
-    } else {
-      const psa10USD = cached?.pcPsa10 || dbCard.p10 || 0;
-      if (psa10USD > 0) ace10GBP = psa10USD * fx * 0.80;
-    }
-    if (ace10GBP <= 0) return null;
-
-    // Raw price: live cached ungraded, then portfolio-add price
-    const rawGBP = (cached?.pcUngraded > 0 ? cached.pcUngraded * fx : 0)
-      || p.addedPriceGBP
-      || (p.price ? p.price * fx : 0);
-    if (rawGBP <= 0) return null;
-
-    // Per-card cost excludes batch shipping (shown separately); include in ROI calc
-    const totalFee = grade + label + ship;
-    const profit   = ace10GBP - rawGBP - totalFee;
-    if (profit <= 0) return null;
-
-    const roi = Math.round(profit / (rawGBP + totalFee) * 100);
-    return { p, dbCard, ace10GBP, rawGBP, profit, roi, fromDirectPC };
-  }).filter(Boolean).sort((a, b) => b.profit - a.profit);
-
-  const countEl = $('homeAcePicksCount');
-  if (countEl) countEl.textContent = scored.length;
-
-  if (!scored.length) { wrap.style.display = 'none'; return; }
-  wrap.style.display = '';
-
-  // Batch shipping note
-  const batchEl = $('homeAcePicksBatchNote');
-  if (batchEl) {
-    const n = scored.length;
-    const perCard = (ship / Math.min(n, 10)).toFixed(2);
-    batchEl.textContent = `£${ship.toFixed(2)} shipping covers the entire batch — sending all ${n} pick${n !== 1 ? 's' : ''} together works out to ~£${perCard}/card for shipping.`;
-  }
-
-  list.innerHTML = scored.slice(0, 12).map(({ p, dbCard, ace10GBP, rawGBP, profit, roi, fromDirectPC }) => {
-    const img = p.img || getCardImg(dbCard) || '';
-    const imgEl = img
-      ? `<img class="ace-pick-art" src="${esc(img)}" alt="" loading="lazy" decoding="async" onerror="this.style.opacity='0'">`
-      : `<div class="ace-pick-art"></div>`;
-    const pcBadge = fromDirectPC
-      ? `<span class="ace-pick-pc-badge">PC live</span>`
-      : `<span class="ace-pick-pc-badge" style="opacity:0.6">~est.</span>`;
-    return `<div class="ace-pick-tile" data-id="${esc(p.id)}">
-      ${imgEl}
-      ${pcBadge}
-      <div class="ace-pick-name">${esc(dbCard.n)}</div>
-      <div class="ace-pick-set">${esc(dbCard.s || '')}${dbCard.num ? ' #' + dbCard.num : ''}</div>
-      <div class="ace-pick-profit">+${fmtGBPDirect(profit)}</div>
-      <div class="ace-pick-roi">+${roi}% ROI</div>
-      <div class="ace-pick-raw">Raw ${fmtGBPDirect(rawGBP)} · ACE 10 ${fmtGBPDirect(ace10GBP)}</div>
-    </div>`;
-  }).join('');
-
-  // Clicking a tile navigates to that card in Predict
-  list.querySelectorAll('.ace-pick-tile').forEach(tile => {
-    tile.addEventListener('click', () => _homeItemClick(tile.dataset.id));
-  });
-}
 
 // ── Top Picks ─────────────────────────────────────────────────────────────────
-let _topPicksCache = null;
-
-function _tpConviction(score) {
-  return Math.min(95, Math.max(25, 60 + score * 8));
-}
-
-function _tpSignalTags(item, mode) {
-  const { signal, score, upsidePct, card, marketGBP } = item;
-  const fx2 = (typeof fxRate === 'number' && fxRate > 0) ? fxRate : 0.79;
-  const tags = [];
-  if (mode === 'buy') {
-    if (signal === 'STRONG BUY' || signal === 'BUY') tags.push({ l: 'SENTIMENT', pos: true });
-    if (upsidePct > 10)                              tags.push({ l: 'PRICE TREND', pos: true });
-    if (score >= 3)                                  tags.push({ l: 'TECHNICAL', pos: true });
-    if ((card.p10 || 0) > 0 && (card.p10 * fx2) / marketGBP > 2.5)
-                                                     tags.push({ l: 'GRADING ROI', pos: true });
-    if ((card.g || 0) < 0.10 && card.g != null)     tags.push({ l: 'POPULATION', pos: true });
-    if (score >= 4)                                  tags.push({ l: 'VOLUME', pos: true });
-  } else {
-    tags.push({ l: 'SENTIMENT', pos: false });
-    if (upsidePct < -5)                              tags.push({ l: 'PRICE TREND', pos: false });
-    if ((card.g || 0) >= 0.25)                       tags.push({ l: 'POPULATION', pos: false });
-    if ((card.p10 || 0) > 0 && (card.p10 * fx2) / marketGBP < 1.8)
-                                                     tags.push({ l: 'GRADING ROI', pos: false });
-    if (score <= -3)                                 tags.push({ l: 'TECHNICAL', pos: false });
-  }
-  return tags.slice(0, 5);
-}
-
-function _tpFeaturedHtml(item, mode) {
-  const { card, signal, score, reasons, marketGBP, upsidePct, convictionTier } = item;
-  const id = card.i;
-  const imgSrc = (typeof getCardImg === 'function') ? getCardImg(card) : '';
-  const img = imgSrc
-    ? `<img class="tp-feat-img" src="${esc(imgSrc)}" alt="" loading="lazy" onerror="this.style.opacity='0.1'">`
-    : `<div class="tp-feat-img tp-feat-img-blank"></div>`;
-  const isBuy = mode === 'buy';
-  const conv = isBuy
-    ? (_CONV_PCT[convictionTier] || _tpConviction(score))
-    : _tpConviction(-score);
-  const convCls = isBuy ? 'tp-conv-pos' : 'tp-conv-neg';
-  const setName = (typeof setsData !== 'undefined' && setsData[card.sc]?.n) || card.s || card.sc || '';
-  const lang = card.lang === 'JP' ? 'JAPANESE ' : '';
-  const desc = (typeof signalSentence === 'function')
-    ? signalSentence(signal, reasons || [], false)
-    : (reasons || []).slice(0, 2).join('. ');
-  const tags = _tpSignalTags(item, mode);
-  const tagHtml = tags.map(t =>
-    `<span class="tp-sig-tag ${t.pos ? 'tp-tag-pos' : 'tp-tag-neg'}">${t.l}</span>`
-  ).join('');
-  const badgeCls = isBuy ? 'tp-badge-buy' : 'tp-badge-sell';
-  const badgeTxt = isBuy ? '★ TOP BUY' : '★ TOP SELL';
-
-  return `<div class="tp-featured" data-id="${esc(id)}">
-    <div class="tp-feat-top">
-      <span class="tp-feat-badge ${badgeCls}">${badgeTxt}</span>
-    </div>
-    <div class="tp-feat-body">
-      ${img}
-      <div class="tp-feat-info">
-        <div class="tp-feat-set">${esc((lang + setName).toUpperCase())}</div>
-        <div class="tp-feat-name">${esc(card.n)}</div>
-        <div class="tp-feat-desc">${esc(desc)}</div>
-        <div class="tp-feat-tags">${tagHtml}</div>
-      </div>
-    </div>
-    <div class="tp-feat-stats">
-      <div class="tp-stat-box">
-        <div class="tp-stat-lbl">CONVICTION</div>
-        <div class="tp-stat-val ${convCls}">${conv}%</div>
-      </div>
-      <div class="tp-stat-box">
-        <div class="tp-stat-lbl">PRICE</div>
-        <div class="tp-stat-val">${fmtGBPDirect(marketGBP)}</div>
-      </div>
-    </div>
-    <button class="tp-view-btn" data-id="${esc(id)}">↗ View Card</button>
-  </div>`;
-}
-
-function _tpRowHtml(item, rank, mode) {
-  const { card, signal, score, marketGBP, upsidePct } = item;
-  const id = card.i;
-  const imgSrc = (typeof getCardImg === 'function') ? getCardImg(card) : '';
-  const img = imgSrc
-    ? `<img class="tp-row-img" src="${esc(imgSrc)}" alt="" loading="lazy" onerror="this.style.opacity='0.1'">`
-    : `<div class="tp-row-img tp-row-img-blank"></div>`;
-  const setName = (typeof setsData !== 'undefined' && setsData[card.sc]?.n) || card.s || card.sc || '';
-  const tags = _tpSignalTags(item, mode);
-  const tagHtml = tags.slice(0, 3).map(t =>
-    `<span class="tp-sig-tag ${t.pos ? 'tp-tag-pos' : 'tp-tag-neg'}">${t.l}</span>`
-  ).join('');
-  const trendTxt = upsidePct > 8 && upsidePct < 300
-    ? `<span class="tp-trend-up">↑ ${upsidePct.toFixed(0)}% upside</span>`
-    : upsidePct < -8
-    ? `<span class="tp-trend-dn">↓ ${Math.abs(upsidePct).toFixed(0)}% overvalued</span>`
-    : '';
-  return `<div class="tp-row" data-id="${esc(id)}">
-    <span class="tp-row-rank">${rank}</span>
-    ${img}
-    <div class="tp-row-info">
-      <div class="tp-row-name">${esc(card.n)}</div>
-      <div class="tp-row-set">${esc(setName)}</div>
-      <div class="tp-row-price">${fmtGBPDirect(marketGBP)}${trendTxt ? ' ' + trendTxt : ''}</div>
-      <div class="tp-row-tags">${tagHtml}</div>
-    </div>
-  </div>`;
-}
 
 function _buildTopAvoidPicks() {
   if (!cardData?.cards) return [];
@@ -21885,517 +19572,10 @@ function _buildTopAvoidPicks() {
     .slice(0, 10);
 }
 
-function _renderHomeTopPicks(force) {
-  const buyEl   = document.getElementById('homeTopPicksBuy');
-  const avoidEl = document.getElementById('homeTopPicksAvoid');
-  if (!buyEl && !avoidEl) return;
-  if (!cardData?.cards) return;
-
-  const fx = (typeof fxRate === 'number' && fxRate > 0) ? fxRate : 0.79;
-
-  const renderPanel = (el, picks, mode) => {
-    if (!picks.length) {
-      el.innerHTML = `<div class="home-empty">No ${mode === 'buy' ? 'buy' : 'avoid'} picks right now.</div>`;
-      return;
-    }
-    const [featured, ...rest] = picks;
-    const rows = rest.slice(0, 6).map((item, i) => _tpRowHtml(item, i + 2, mode)).join('');
-    el.innerHTML = _tpFeaturedHtml(featured, mode)
-      + (rows ? `<div class="tp-list">${rows}</div>` : '');
-    el.querySelectorAll('.tp-view-btn, .tp-row, .tp-featured').forEach(node => {
-      node.addEventListener('click', e => {
-        const id = node.dataset.id;
-        if (id) { go('predict'); setTimeout(() => { try { selectCard(id); } catch(err) {} }, 80); }
-      });
-    });
-  };
-
-  if (force || !_topPicksCache) {
-    _topPicksCache = null;
-    // Top Picks reads the same catalogue scan as the recommendations below it.
-    // It used to run its own, synchronously, before first paint — the single
-    // longest freeze on load. Now it shares the idle-time scan, and only a
-    // deliberate Refresh builds on the spot.
-    if (!force && !_recoCached) {
-      _topPicksPending = true;
-      const scanning = '<div class="home-empty">Scanning…</div>';
-      if (buyEl && !buyEl.children.length)     buyEl.innerHTML = scanning;
-      if (avoidEl && !avoidEl.children.length) avoidEl.innerHTML = scanning;
-      try { _renderHomeReco(); } catch {}
-      return;
-    }
-    _topPicksPending = false;
-    try {
-      const all = (!force && _recoCached) ? _recoCached : buildAllHomeRecos();
-      if (force || !_recoCached) _recoCached = { ...all, ts: Date.now() };
-      // Filter to cards with meaningful prices (≥ £15) and sort strong buys first
-      const buyPicks = (all.general || [])
-        .filter(r => r.marketGBP >= 15 && r.card.rc && r.card.sc)
-        .sort((a, b) => {
-          const tierRank = { 'must-buy': 3, 'buy': 2, 'worth-holding': 1 };
-          const tDiff = (tierRank[b.convictionTier] || 0) - (tierRank[a.convictionTier] || 0);
-          return tDiff || (b.score + b.gemScore * 1.5) - (a.score + a.gemScore * 1.5);
-        })
-        .slice(0, 10);
-      const avoidPicks = _buildTopAvoidPicks();
-      _topPicksCache = { buy: buyPicks, avoid: avoidPicks };
-    } catch(e) {}
-  }
-
-  if (_topPicksCache) {
-    if (buyEl)   renderPanel(buyEl,   _topPicksCache.buy,   'buy');
-    if (avoidEl) renderPanel(avoidEl, _topPicksCache.avoid, 'avoid');
-  }
-}
-
-function renderHomeDashboard() {
-  try { renderHomePullbacks(); } catch {}
-  _renderHomeCombinedWishlist();
-  _renderHomeConsiderGrading();
-  _renderHomeAiGrades();
-  _renderHomeGradeCandidates();
-  _renderHomeAcePicks();
-  _renderHomeReco(); // use cache if valid; savePortfolio/Wishlist/Watchlist null it on change
-  try { _renderHomeVintage(); } catch(e) {}
-  try { _renderHomeDailyBrief(); } catch(e) {}
-  try { _renderHomeTopPicks(); } catch(e) {}
-}
-
 // ── Daily Brief — one-glance market summary at the top of Home ──────────────
-// Aggregates what the app already knows into a briefing: biggest mover among
-// tracked cards, today's buy/sell picks, the strongest grading candidate with
-// a RAW/PSA10/PROFIT/ROI stat row, and the top taste-engine find.
-function _renderHomeDailyBrief() {
-  const el = document.getElementById('homeDailyBrief');
-  if (!el) return;
-  // Cold boot renders Home before the card DB has decoded — retry until it
-  // has (the other home sections work from stored list data; this one can't).
-  if (!cardData || !searchIndex || !searchIndex.length) {
-    setTimeout(() => {
-      const home = document.getElementById('pageHome');
-      if (home && home.style.display !== 'none') _renderHomeDailyBrief();
-    }, 500);
-    return;
-  }
-  const fx = (typeof fxRate === 'number' && fxRate > 0) ? fxRate : 0.79;
-  const sections = [];
-
-  const rowHTML = (card, extra) => {
-    const img = getCardImg(card) || '';
-    return `<div class="brief-row" data-brief-id="${esc(card.i)}">
-      ${img ? `<img class="brief-img" src="${esc(img)}" alt="" loading="lazy" onerror="this.style.opacity='0'">` : '<div class="brief-img"></div>'}
-      ${extra}
-    </div>`;
-  };
-
-  // 1. Top movers — live cached price vs database baseline, tracked cards
-  //    ranked first. Gainers/losers toggle like a market ticker, plus a
-  //    tracked-cards index pill and a one-line headline for the header.
-  let headline = '', indexPill = '';
-  try {
-    const cache = getPriceCache();
-    const trackedIds = new Set([
-      ...portfolio.map(p => p.id), ...wishlist.map(w => w.id),
-      ...(typeof watchlist !== 'undefined' ? watchlist.map(w => w.id) : []),
-    ]);
-    const briefBudgetGBP = getMaxBudgetGBP();
-    const briefHasBudget = briefBudgetGBP < BUDGET_DEFAULT;
-    const movers = [];
-    let idxBase = 0, idxLive = 0;
-    for (const [id, e] of Object.entries(cache)) {
-      const c = getCardById(id);
-      if (!c || !(c.p > 3)) continue;
-      const live = e.market || e.mid || e.pcUngraded || 0;
-      if (!(live > 0)) continue;
-      const pct = ((live - c.p) / c.p) * 100;
-      if (Math.abs(pct) > 200) continue; // bad data
-      if (trackedIds.has(id)) { idxBase += c.p; idxLive += live; }
-      if (Math.abs(pct) < 2) continue;   // noise
-      // Exclude cards above budget unless the user already tracks them
-      if (briefHasBudget && !trackedIds.has(id) && usdToGbp(live) > briefBudgetGBP) continue;
-      movers.push({ c, live, pct, tracked: trackedIds.has(id) });
-    }
-    const rank = (a, b) => (b.tracked - a.tracked) || Math.abs(b.pct) - Math.abs(a.pct);
-    const gainers = movers.filter(m => m.pct > 0).sort(rank).slice(0, 3);
-    const losers  = movers.filter(m => m.pct < 0).sort(rank).slice(0, 3);
-    if (idxBase > 0) {
-      const idxPct = ((idxLive - idxBase) / idxBase) * 100;
-      indexPill = `<span class="brief-pill ${idxPct >= 0 ? 'brief-pill-up' : 'brief-pill-down'}" title="Your tracked cards: live value vs baseline">${idxPct >= 0 ? '↑' : '↓'} Tracked ${idxPct >= 0 ? '+' : ''}${idxPct.toFixed(1)}%</span>`;
-    }
-    if (gainers[0]) headline = `${gainers[0].c.n} leads, up ${gainers[0].pct.toFixed(0)}%`;
-    else if (losers[0]) headline = `${losers[0].c.n} slides ${Math.abs(losers[0].pct).toFixed(0)}%`;
-    if (gainers.length || losers.length) {
-      const moverRow = m => rowHTML(m.c, `<div class="brief-main">
-          <span class="brief-name">${esc(m.c.n)}</span>
-          <span class="brief-sub">${esc(m.c.s || '')}</span>
-        </div>
-        <span class="brief-pill ${m.pct >= 0 ? 'brief-pill-up' : 'brief-pill-down'}">${m.pct >= 0 ? '↑' : '↓'} ${Math.abs(m.pct).toFixed(1)}%</span>
-        <span class="brief-price">${fmtGBPDirect(usdToGbp(m.live))}</span>`);
-      const gHtml = gainers.map(moverRow).join('') || '<div class="brief-sub" style="padding:4px 0">No gainers today.</div>';
-      const lHtml = losers.map(moverRow).join('')  || '<div class="brief-sub" style="padding:4px 0">No losers today.</div>';
-      sections.push(`<div class="brief-section">
-        <div class="brief-label">Top movers
-          <span class="brief-toggle">
-            <button class="brief-tgl-btn brief-tgl-active" data-brief-tgl="g">↗ Gainers</button>
-            <button class="brief-tgl-btn" data-brief-tgl="l">↘ Losers</button>
-          </span>
-        </div>
-        <div data-brief-movers="g">${gHtml}</div>
-        <div data-brief-movers="l" style="display:none">${lHtml}</div>
-      </div>`);
-    }
-  } catch (e) {}
-
-  // 2. Today's picks — hottest buy from the reco engine, sell check on owned cards
-  try {
-    const _bBudget = getMaxBudgetGBP();
-    const _bHasBudget = _bBudget < BUDGET_DEFAULT;
-    // Pick the first reco within budget (or first overall if no budget set)
-    const hot = _recoCached?.general?.find(r => !_bHasBudget || r.marketGBP <= _bBudget) ?? null;
-    let picksHtml = '';
-    if (hot) {
-      const _hotBuy = cardRecommendedBuy(hot.card, usdToGbp(1));
-      const _hotSub = _hotBuy
-        ? `${_hotBuy.label} · ${_hotBuy.kind === 'collector' ? 'collector pick' : 'best pick'}`
-        : esc((hot.reasons || [])[0] || hot.card.s || '');
-      picksHtml += rowHTML(hot.card, `<div class="brief-main">
-        <span class="brief-tag brief-tag-buy">Hottest to buy</span>
-        <span class="brief-name">${esc(hot.card.n)}</span>
-        <span class="brief-sub">${_hotBuy ? esc(_hotSub) : _hotSub}</span>
-      </div>
-      <span class="brief-price">${fmtGBPDirect(_hotBuy ? _hotBuy.gbp : hot.marketGBP)}</span>`);
-    }
-    let sell = null;
-    for (const p of portfolio.slice(0, 60)) {
-      const c = getCardById(p.id);
-      if (!c) continue;
-      const des = autoFillDesirability(c, 7.65);
-      const sig = computeSignal(c, 7.65, des.total);
-      if (sig && sig.signal === 'SELL' && (!sell || sig.score < sell.sig.score)) sell = { c, sig };
-    }
-    if (sell) {
-      const usd = (getCachedPrice(sell.c.i)?.market) || sell.c.p || 0;
-      picksHtml += rowHTML(sell.c, `<div class="brief-main">
-        <span class="brief-tag brief-tag-sell">Consider selling</span>
-        <span class="brief-name">${esc(sell.c.n)}</span>
-        <span class="brief-sub">${esc((sell.sig.reasons || [])[0] || '')}</span>
-      </div>
-      <span class="brief-price">${fmtGBPDirect(usdToGbp(usd))}</span>`);
-    }
-    if (picksHtml) sections.push(`<div class="brief-section"><div class="brief-label">Today's picks</div>${picksHtml}</div>`);
-  } catch (e) {}
-
-  // 3. Worth grading — strongest ROI candidate with the full stat row
-  try {
-    const items = _buildGradeItems([...portfolio, ...wishlist]);
-    const g = items[0];
-    if (g && Math.max(g.psaROI, g.aceROI) >= 30) {
-      const psaBetter = g.psaROI >= g.aceROI;
-      const profit = psaBetter ? g.psaProfit : g.aceProfit;
-      const roi    = Math.round(psaBetter ? g.psaROI : g.aceROI);
-      const p10    = psaBetter ? g.p10GBP : g.ace10GBP;
-      sections.push(`<div class="brief-section">
-        <div class="brief-label">Worth grading <span class="brief-svc">${psaBetter ? 'PSA' : 'ACE'}</span></div>
-        ${rowHTML(g.card, `<div class="brief-main">
-          <span class="brief-name">${esc(g.name)}</span>
-          <span class="brief-sub">${esc(g.card.s || '')}</span>
-        </div>`)}
-        <div class="brief-stats">
-          <div class="brief-stat"><span class="brief-stat-k">Raw</span><span class="brief-stat-v">${fmtGBPDirect(g.rawGBP)}</span></div>
-          <div class="brief-stat"><span class="brief-stat-k">${psaBetter ? 'PSA' : 'ACE'} 10</span><span class="brief-stat-v">${fmtGBPDirect(p10)}</span></div>
-          <div class="brief-stat"><span class="brief-stat-k">Profit</span><span class="brief-stat-v brief-green">+${fmtGBPDirect(profit)}</span></div>
-          <div class="brief-stat"><span class="brief-stat-k">ROI</span><span class="brief-stat-v brief-green">+${roi}%</span></div>
-        </div>
-      </div>`);
-    }
-  } catch (e) {}
-
-  // 4. For you — the taste engine's strongest recent find
-  try {
-    const store = _tasteRecosLoad();
-    const top = Object.entries(store).sort((a, b) => b[1].score - a[1].score)[0];
-    if (top) {
-      const c = getCardById(top[0]);
-      if (c) {
-        const usd = (getCachedPrice(c.i)?.market) || c.p || 0;
-        sections.push(`<div class="brief-section">
-          <div class="brief-label">For you <span class="taste-badge taste-hi">◆ ${top[1].score}%</span></div>
-          ${rowHTML(c, `<div class="brief-main">
-            <span class="brief-name">${esc(c.n)}</span>
-            <span class="brief-sub">${esc(c.s || '')} · matches what you collect</span>
-          </div>
-          <span class="brief-price">${fmtGBPDirect(usdToGbp(usd))}</span>`)}
-        </div>`);
-      }
-    }
-  } catch (e) {}
-
-  if (!sections.length) { el.style.display = 'none'; return; }
-  const d = new Date();
-  el.style.display = '';
-  el.innerHTML = `<div class="brief-hd">
-    <div class="brief-hd-main">
-      <span class="brief-kicker">Today's market brief</span>
-      <span class="brief-title">${esc(headline || 'Your market at a glance')}</span>
-    </div>
-    <div class="brief-hd-side">
-      <span class="brief-date">${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}</span>
-      ${indexPill}
-    </div>
-  </div>${sections.join('')}`;
-
-  if (!el._briefWired) {
-    el._briefWired = true;
-    el.addEventListener('click', e => {
-      const tgl = e.target.closest('[data-brief-tgl]');
-      if (tgl) {
-        const mode = tgl.dataset.briefTgl;
-        el.querySelectorAll('[data-brief-tgl]').forEach(b => b.classList.toggle('brief-tgl-active', b === tgl));
-        el.querySelectorAll('[data-brief-movers]').forEach(div =>
-          div.style.display = div.dataset.briefMovers === mode ? '' : 'none');
-        return;
-      }
-      const row = e.target.closest('[data-brief-id]');
-      if (row) _homeItemClick(row.dataset.briefId);
-    });
-  }
-}
 
 
-function _homeItemClick(id) {
-  document.querySelector('.page-nav-btn[data-page="predict"]')?.click();
-  setTimeout(() => selectCard(id), 80);
-}
-
-let _homePipId = null;
-
-function openHomePip(id, imgUrl) {
-  const pip = document.getElementById('homePip');
-  if (!pip) return;
-  _homePipId = id;
-
-  const card = (typeof getCardById === 'function') ? getCardById(id) : null;
-
-  const imgEl = document.getElementById('homePipImg');
-  if (imgUrl) { imgEl.src = imgUrl; imgEl.style.display = ''; }
-  else imgEl.style.display = 'none';
-
-  document.getElementById('homePipName').textContent = card ? card.n : '';
-  document.getElementById('homePipSet').textContent  = card ? (card.s || '') : '';
-
-  // Pill elements
-  const pillName = document.getElementById('homePipPillName');
-  const pillPrice = document.getElementById('homePipPillPrice');
-  if (pillName) pillName.textContent = card ? card.n : '';
-
-  // Price from cache (shown immediately while live fetch runs)
-  const cachedData = (typeof getCachedPrice === 'function') ? (getCachedPrice(id) || getLastKnownPrice(id)) : null;
-  const _calcMid = d => (d && d.pcUngraded > 0 && d.tcgMarket > 0)
-    ? (d.pcUngraded + d.tcgMarket) / 2
-    : (d ? (d.pcUngraded || d.tcgMarket || d.market || d.mid || 0) : 0);
-  let _pipPriceUSD = _calcMid(cachedData) || (card ? card.p : 0);
-
-  const priceEl  = document.getElementById('homePipPrice');
-  const psa10El  = document.getElementById('homePipPsa10');
-  const liveDot  = document.getElementById('homePipLiveDot');
-
-  function _pipSetPrice(usd, psa10USD) {
-    if (priceEl)  priceEl.textContent  = usd > 0    ? fmtGBP(usd)    : '—';
-    if (psa10El)  psa10El.textContent  = psa10USD > 0 ? fmtGBP(psa10USD) : '—';
-    if (pillPrice) pillPrice.textContent = usd > 0   ? fmtGBP(usd)    : '—';
-  }
-
-  // Show cached price immediately
-  const cachedPsa10 = cachedData?.pcPsa10 || (card?.p10 || 0);
-  _pipSetPrice(_pipPriceUSD, cachedPsa10);
-
-  // 5yr expected growth
-  const potentialEl     = document.getElementById('homePipPotential');
-  const rationaleEl     = document.getElementById('homePipPotentialRationale');
-  if (potentialEl && card) {
-    try {
-      const fc = forecast(card, 0, 5);
-      const yr5USD = fc.scenarios.expected[4].priceUSD;
-      const pct = fc.currentPriceUSD > 0 ? Math.round((yr5USD / fc.currentPriceUSD - 1) * 100) : 0;
-      potentialEl.textContent = `${fmtGBP(yr5USD)} · +${pct}%`;
-      if (rationaleEl) {
-        const annualPct = (fc.scenarios.expected[0].rate * 100).toFixed(1);
-        const rarityLabel = (RARITY_RATES[cardRarityCode(card)] || RARITY_RATES['']).label;
-        const charLabel = fc.charMult > 1 ? ` · ×${fc.charMult.toFixed(1)} char` : '';
-        const ageLabel = fc.ageMonths >= 48 ? ' · vintage' : fc.ageMonths < 6 ? ' · very new' : fc.ageMonths < 24 ? ' · recent' : '';
-        rationaleEl.textContent = `${rarityLabel}${charLabel} · ${annualPct}%/yr${ageLabel}`;
-      }
-    } catch {
-      potentialEl.textContent = '—';
-      if (rationaleEl) rationaleEl.textContent = '';
-    }
-  } else {
-    if (potentialEl) potentialEl.textContent = '—';
-    if (rationaleEl) rationaleEl.textContent = '';
-  }
-
-  // Max buy — grade-aware, updates when live prices arrive
-  function _pipUpdateMaxBuy() {
-    const grade = document.getElementById('homePipGrade')?.value || 'raw';
-    let maxUSD = _pipPriceUSD;
-    if (grade !== 'raw' && card) {
-      const anchor = getPsa10Anchor(card);
-      const psa10USD = anchor && anchor.usd > 0 ? anchor.usd : (card.p10 || 0);
-      const gradeNum = parseInt(grade, 10);
-      if (psa10USD > 0) maxUSD = psa10USD * (PSA_RATIOS[gradeNum] || 1);
-    }
-    const el = document.getElementById('homePipMaxBuy');
-    if (el) el.textContent = maxUSD > 0 ? fmtGBP(maxUSD) : '—';
-  }
-  _pipUpdateMaxBuy();
-  const gradeSelect = document.getElementById('homePipGrade');
-  if (gradeSelect) gradeSelect.onchange = _pipUpdateMaxBuy;
-
-  // Auto-fetch live prices — show dot while loading, update on complete
-  if (card && typeof fetchFreshPriceData === 'function') {
-    if (liveDot) liveDot.style.display = '';
-    fetchFreshPriceData(card).then(priceData => {
-      if (_homePipId !== id) return; // PiP was closed or changed card
-      if (priceData) {
-        if (typeof setCachedPrice === 'function') setCachedPrice(id, priceData);
-        const liveUSD = _calcMid(priceData);
-        if (liveUSD > 0) { _pipPriceUSD = liveUSD; }
-        _pipSetPrice(_pipPriceUSD, priceData.pcPsa10 || cachedPsa10);
-        _pipUpdateMaxBuy();
-        // Refresh home tiles immediately so any stale price/signal is corrected,
-        // and rebuild buy recommendations so over-budget cards are removed at once.
-        try { _renderHomeReco(true); } catch {}
-      }
-      if (liveDot) liveDot.style.display = 'none';
-    }).catch(() => { if (liveDot) liveDot.style.display = 'none'; });
-  }
-
-  document.getElementById('homePipView').onclick = () => { closeHomePip(); closeHomeViewAll(); _homeItemClick(id); };
-
-  // Wish / Watch toggle buttons
-  const _pipWishBtn  = document.getElementById('homePipWish');
-  const _pipWatchBtn = document.getElementById('homePipWatch');
-  function _pipSyncWish() {
-    if (!_pipWishBtn) return;
-    const on = wishlist.some(w => w.id === id);
-    _pipWishBtn.textContent = on ? '♥' : '♡';
-    _pipWishBtn.classList.toggle('pip-action-active', on);
-  }
-  function _pipSyncWatch() {
-    if (!_pipWatchBtn) return;
-    const on = watchlist.some(w => w.id === id);
-    _pipWatchBtn.textContent = on ? '◉' : '◎';
-    _pipWatchBtn.classList.toggle('pip-action-active', on);
-  }
-  if (_pipWishBtn && card) {
-    _pipSyncWish();
-    _pipWishBtn.onclick = () => {
-      if (wishlist.some(w => w.id === id)) {
-        wishlist = wishlist.filter(w => w.id !== id);
-        saveWishlist(); renderWishlist(); updateWishlistButton();
-      } else {
-        const priceGBP = usdToGbp(_pipPriceUSD);
-        wishlist.push({ id, name: card.n, set: card.s, lang: card.lang || 'EN', img: getCardImg(card), addedDate: new Date().toISOString(), addedPriceGBP: priceGBP, targetGBP: +(priceGBP * 0.85).toFixed(2) });
-        saveWishlist(); renderWishlist(); updateWishlistButton();
-        _recoCached = null; setTimeout(() => _renderHomeReco(true), 500);
-      }
-      _pipSyncWish();
-      _scheduleHomeRender();
-    };
-  } else if (_pipWishBtn) { _pipWishBtn.onclick = null; }
-  if (_pipWatchBtn && card) {
-    _pipSyncWatch();
-    _pipWatchBtn.onclick = () => {
-      if (watchlist.some(w => w.id === id)) {
-        watchlist = watchlist.filter(w => w.id !== id);
-        saveWatchlist();
-      } else {
-        const pull = 7.65;
-        const des = (typeof autoFillDesirability === 'function') ? autoFillDesirability(card, pull) : { total: 50 };
-        const sig = (typeof computeSignal === 'function') ? computeSignal(card, pull, des.total) : null;
-        watchlist.push({ id, name: card.n, set: card.s, lang: card.lang || 'EN', img: getCardImg(card), addedAt: new Date().toISOString(), addedSignal: sig?.signal || 'BUY', addedScore: sig?.score || 0, addedPriceUSD: _pipPriceUSD, lastNotifiedSignal: sig?.signal || 'BUY', lastNotifiedAt: new Date().toISOString() });
-        saveWatchlist();
-        _recoCached = null; setTimeout(() => _renderHomeReco(true), 500);
-      }
-      _pipSyncWatch();
-      _scheduleHomeRender();
-    };
-  } else if (_pipWatchBtn) { _pipWatchBtn.onclick = null; }
-
-  pip.classList.remove('pip-collapsed');
-  pip.style.display = '';
-  requestAnimationFrame(() => pip.classList.add('pip-visible'));
-}
-
-function closeHomePip() {
-  const pip = document.getElementById('homePip');
-  if (!pip) return;
-  pip.classList.remove('pip-visible', 'pip-collapsed');
-  setTimeout(() => { pip.style.display = 'none'; _homePipId = null; }, 280);
-}
-
-function collapseHomePip() {
-  const pip = document.getElementById('homePip');
-  if (!pip) return;
-  pip.classList.add('pip-collapsed');
-}
-
-function expandHomePip() {
-  const pip = document.getElementById('homePip');
-  if (!pip) return;
-  pip.classList.remove('pip-collapsed');
-}
-
-function _setupHomePip() {
-  document.getElementById('homePipClose')?.addEventListener('click', closeHomePip);
-  document.getElementById('homePipCollapse')?.addEventListener('click', collapseHomePip);
-  document.getElementById('homePipExpand')?.addEventListener('click', expandHomePip);
-  document.getElementById('homePipCloseFromPill')?.addEventListener('click', closeHomePip);
-  document.getElementById('homePipBg')?.addEventListener('click', closeHomePip);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && _homePipId) closeHomePip(); });
-  document.addEventListener('click', e => {
-    const btn = e.target.closest('.home-pip-trigger');
-    if (!btn) return;
-    e.stopPropagation();
-    openHomePip(btn.dataset.pipId, btn.dataset.pipImg);
-  });
-}
-
-function _homeTile(id, imgUrl, name, price, signalClass, signalLabel, extraClass, subText, opts = {}) {
-  const hiresImgUrl = _hiresUrl(imgUrl);
-  const img = hiresImgUrl
-    ? `<img class="home-card-art" src="${hiresImgUrl}" alt="" loading="lazy" decoding="async" onerror="this.style.opacity='0'">`
-    : `<div class="home-card-art"></div>`;
-  const signal = signalClass && signalLabel
-    ? `<span class="home-card-signal ${signalClass}">${signalLabel}</span>`
-    : '';
-  const sub = subText ? `<div class="home-card-sub">${esc(subText)}</div>` : '';
-  const scoreBadge = opts.scoreBadgeHtml || '';
-  const tileClass = ['home-card-tile', extraClass, opts.urgentBuy ? 'urgent-buy' : ''].filter(Boolean).join(' ');
-  const hiddenAttr = opts.hidden ? ' style="display:none"' : '';
-  const dealUrlAttr = opts.dealUrl ? ` data-deal-url="${esc(opts.dealUrl)}"` : '';
-  // PiP + new-tab buttons only for real card IDs (not listing URLs)
-  const isRealCard = !opts.dealUrl && id && !id.startsWith('http');
-  const pipBtn = isRealCard
-    ? `<button class="home-pip-trigger" data-pip-id="${esc(id)}" data-pip-img="${esc(hiresImgUrl || '')}" aria-label="Quick view" title="Quick view">⤢</button>`
-    : '';
-  const newTabBtn = isRealCard
-    ? `<a class="home-card-newtab" href="?card=${esc(id)}" target="_blank" rel="noopener" title="Open in new tab">↗</a>`
-    : '';
-  // Rarity pill top-left, DoubleHolo style
-  const rc = isRealCard ? (getCardById(id)?.rc || '') : '';
-  const rarityPill = rc ? `<span class="home-card-rarity" title="${esc(getCardById(id)?.r || rc)}">${esc(rc)}</span>` : '';
-  return `<div class="${tileClass}" data-id="${esc(id)}"${hiddenAttr}${dealUrlAttr}>
-    ${img}${rarityPill}${signal}${pipBtn}${newTabBtn}
-    <button class="home-card-remove" aria-label="Remove">✕</button>
-    <div class="home-card-info">
-      <div class="home-card-name">${esc(name)}</div>
-      <div class="home-card-price">${price}</div>
-      ${sub}
-      ${scoreBadge}
-    </div>
-  </div>`;
-}
+function _homeItemClick(id) { openCard(id); }
 
 function _setupTileEvents(scrollEl, deleteFn) {
   if (!scrollEl || scrollEl._tileWired) return;
@@ -22424,20 +19604,7 @@ function _setupTileEvents(scrollEl, deleteFn) {
 }
 
 // ─── Home render deduplication ─────────────────────────────
-let _homeCollHash = '', _homeWishHash = '', _homeWatchHash = '';
 let _homeAiG10Hash = '', _homeAiG9Hash = '', _homeGradeCandHash = '';
-let _homeVintageHash = '';
-let _hvgLang = 'en', _hvgSelectedSet = 'base1', _hvgSelectedSetJP = 'neo1';
-let _hvgCategory = 'unlimited'; // 'unlimited' | '1ed'
-let _homeRenderTimer = null;
-function _scheduleHomeRender() {
-  clearTimeout(_homeRenderTimer);
-  _homeRenderTimer = setTimeout(() => {
-    try { _renderHomeWishlist(); _renderHomeWatchlist(); } catch {}
-    try { _renderHomeAiGrades(); _renderHomeGradeCandidates(); _renderHomeAcePicks(); } catch {}
-    try { _renderHomeVintage(); } catch {}
-  }, 350);
-}
 
 // eBay listings that were AI graded PSA 10 or PSA 9 via the marketplace scan.
 // Tiles link back to the eBay listing (not the card page).
@@ -22668,7 +19835,7 @@ async function _gradeHomeCandidate(btn) {
       localStorage.setItem('pkm-grade-candidates-v1', JSON.stringify(cands.filter(c => c.listingUrl !== listingUrl)));
 
       _homeGradeCandHash = '';
-      setTimeout(() => { try { _renderHomeAiGrades(); _renderHomeGradeCandidates(); _renderHomeAcePicks(); } catch {} }, 1500);
+      setTimeout(() => { try { _renderHomeAiGrades(); _renderHomeGradeCandidates(); } catch {} }, 1500);
     }
   } catch (err) {
     console.error('[AI Grade]', err.message);
@@ -22687,22 +19854,12 @@ function _gradeCandRefresh() {
   _homeGradeCandHash = '';
   _renderHomeGradeCandidates();
 }
-function _homeItemHash(items, prefix) {
-  const s = items.map(i => { const c = getCachedPrice(i.id); return i.id + ':' + Math.round((c?.market || c?.mid || 0) * 100); }).join('|');
-  return (prefix != null ? String(prefix) : '') + '|' + s;
-}
 
 
 // ─── Home Vintage section ─────────────────────────────────────────────────────
 // Shows cards from a chosen vintage set organised by PSA grade, filtered to the
 // current budget. Tabs are hidden when nothing qualifies at that grade.
 
-const _HVG_ALL_GRADES = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
-const _HVG_TAB_LABELS = {
-  reco: 'Recommended', raw: 'Raw',
-  10: 'PSA 10', 9: 'PSA 9', 8: 'PSA 8', 7: 'PSA 7', 6: 'PSA 6',
-  5: 'PSA 5', 4: 'PSA 4', 3: 'PSA 3', 2: 'PSA 2', 1: 'PSA 1',
-};
 
 // WOTC-era sets that had 1st Edition prints
 const _HVG_1ED_SETS = new Set(['base1','base2','base3','base5','gym1','gym2','neo1','neo2','neo3','neo4']);
@@ -22837,288 +19994,6 @@ async function _hvg1edFetchOne(card) {
   } catch { return null; }
 }
 
-// Price at a grade including grades 1–4 not in VINTAGE_GRADES (ratio-estimated from PSA 10).
-function _hvgGradeGBP(card, grade, ladder) {
-  const row = ladder.find(l => l.g === grade);
-  if (row) return row.gbp;
-  const psa10 = ladder.find(l => l.g === 10);
-  const est10 = psa10 ? psa10.gbp : 0;
-  return est10 > 0 ? est10 * (PSA_RATIOS[grade] || 0) : 0;
-}
-
-function _hvgWireGroup() {
-  const group = document.getElementById('hTabVintage');
-  if (!group || group._hvgWired) return;
-  group._hvgWired = true;
-  group.addEventListener('click', e => {
-    // EN/JP toggle
-    const lb = e.target.closest('[data-hvg-lang]');
-    if (lb) {
-      _hvgLang = lb.dataset.hvgLang;
-      _hvgCategory = 'unlimited'; // 1ed only applies to EN
-      group.querySelectorAll('[data-hvg-lang]').forEach(b =>
-        b.classList.toggle('vg-lang-active', b.dataset.hvgLang === _hvgLang));
-      _homeVintageHash = '';
-      const area = document.getElementById('homeVintageArea');
-      if (area) area.dataset.hvgTab = '';
-      _renderHomeVintage();
-      return;
-    }
-    // Category toggle (Unlimited / 1st Edition)
-    const catBtn = e.target.closest('[data-hvg-cat]');
-    if (catBtn) {
-      _hvgCategory = catBtn.dataset.hvgCat;
-      _homeVintageHash = '';
-      const area = document.getElementById('homeVintageArea');
-      if (area) area.dataset.hvgTab = '';
-      _renderHomeVintage();
-      return;
-    }
-    // Set chip
-    const chip = e.target.closest('[data-hvg-set]');
-    if (chip) {
-      if (_hvgLang === 'jp') _hvgSelectedSetJP = chip.dataset.hvgSet;
-      else _hvgSelectedSet = chip.dataset.hvgSet;
-      _hvgCategory = 'unlimited';
-      _homeVintageHash = '';
-      const area = document.getElementById('homeVintageArea');
-      if (area) area.dataset.hvgTab = '';
-      _renderHomeVintage();
-      return;
-    }
-    // Refresh PSA prices
-    if (e.target.closest('#homeVintageRefreshBtn')) {
-      _hvgRefreshPrices();
-      return;
-    }
-    // Grade tab
-    const tabBtn = e.target.closest('[data-hvtab]');
-    if (tabBtn) {
-      const area = document.getElementById('homeVintageArea');
-      if (area) area.dataset.hvgTab = tabBtn.dataset.hvtab;
-      _homeVintageHash = '';
-      _renderHomeVintage();
-      return;
-    }
-    // Tile click (not remove — vintage tiles are browse-only)
-    if (e.target.closest('.home-card-remove')) return;
-    const tile = e.target.closest('.home-card-tile');
-    if (tile && !e.target.closest('.home-pip-trigger') && !e.target.closest('.home-card-newtab')) {
-      _homeItemClick(tile.dataset.id);
-    }
-  });
-}
-
-function _renderHomeVintage() {
-  // The home Vintage panel was removed — the Vintage page covers it in full.
-  // Guard before wiring so the leftover callers are no-ops rather than doing
-  // setup work for a group that is not on the page.
-  const area = document.getElementById('homeVintageArea');
-  if (!area) return;
-  _hvgWireGroup();
-
-  const isJP = _hvgLang === 'jp';
-  const sets = isJP ? _vintageJPSets() : _vintageSets();
-  if (!sets.length || !searchIndex || !searchIndex.length) {
-    area.innerHTML = '<div class="home-empty" style="padding:16px 0">Loading card database…</div>';
-    return;
-  }
-
-  // Validate active set
-  let activeSet = isJP ? _hvgSelectedSetJP : _hvgSelectedSet;
-  if (!sets.some(s => s.code === activeSet)) {
-    activeSet = sets[0].code;
-    if (isJP) _hvgSelectedSetJP = activeSet; else _hvgSelectedSet = activeSet;
-  }
-
-  const budget = getMaxBudgetGBP();
-  // Clamp category to what's valid for this set/lang
-  const show1edToggle = !isJP && _HVG_1ED_SETS.has(activeSet);
-  const showShadowless = !isJP && _HVG_SHADOWLESS_SETS.has(activeSet);
-  if (!show1edToggle && _hvgCategory === '1ed') _hvgCategory = 'unlimited';
-  if (!showShadowless && _hvgCategory === 'shadowless') _hvgCategory = 'unlimited';
-  if (isJP) _hvgCategory = 'unlimited';
-  const is1ed = _hvgCategory === '1ed';
-  const isShadowless = _hvgCategory === 'shadowless';
-
-  const hash = `${isJP}|${activeSet}|${budget}|${_hvgCategory}`;
-  if (hash === _homeVintageHash && area.querySelector('.home-card-tile, .home-empty')) return;
-  _homeVintageHash = hash;
-
-  const cards = searchIndex.filter(c =>
-    c.sc === activeSet && (isJP ? c.lang === 'JP' : c.lang !== 'JP'));
-
-  // Live PSA price coverage for the refresh status line
-  const liveCount = isJP ? cards.length : cards.filter(c => {
-    if (is1ed) {
-      const pd = _getCached1edPrice(c.i); return pd && pd.pcPsa10 > 0 && _priceCacheIsValid(pd._ts);
-    }
-    if (isShadowless) {
-      const pd = _getCachedShadowlessPrice(c.i); return pd && pd.pcPsa10 > 0 && _priceCacheIsValid(pd._ts);
-    }
-    const pd = getCachedPrice(c.i); return pd && pd.pcPsa10 > 0 && _priceCacheIsValid(pd._ts);
-  }).length;
-
-  // Compute which cards fit budget at each grade
-  const gradeCards = { reco: [], raw: [] };
-  for (const g of _HVG_ALL_GRADES) gradeCards[g] = [];
-
-  for (const card of cards) {
-    const { rawGBP, ladder } = is1ed ? _hvg1edLadder(card) : isShadowless ? _hvgShadowlessLadder(card) : _vgLadder(card);
-    if (!is1ed && !isShadowless && rawGBP > 0 && rawGBP <= budget) gradeCards.raw.push({ card, gbp: rawGBP });
-    for (const g of _HVG_ALL_GRADES) {
-      const gbp = _hvgGradeGBP(card, g, ladder);
-      if (gbp > 0 && gbp <= budget) gradeCards[g].push({ card, gbp });
-    }
-    // Recommended: sweet-spot grade within budget (1ed skips raw tab; skip if ladder empty)
-    if (ladder.length > 0) {
-      const { sweet } = _vgPicks(ladder, card);
-      const sweetGBP = _hvgGradeGBP(card, sweet, ladder);
-      if (sweetGBP > 0 && sweetGBP <= budget) gradeCards.reco.push({ card, gbp: sweetGBP, grade: sweet });
-    }
-  }
-
-  // Sort by price asc for variant categories (no deal score for 1ed/shadowless), deal score for unlimited
-  const isVariant = is1ed || isShadowless;
-  const TAB_ORDER = isVariant ? ['reco', ..._HVG_ALL_GRADES] : ['reco', 'raw', ..._HVG_ALL_GRADES];
-  for (const key of TAB_ORDER) {
-    gradeCards[key] = gradeCards[key]
-      .sort((a, b) => isVariant ? a.gbp - b.gbp : _vgDealScore(b.card) - _vgDealScore(a.card))
-      .slice(0, 25);
-  }
-
-  const visibleTabs = TAB_ORDER.filter(t => gradeCards[t].length > 0);
-
-  // Set chips
-  const setInfo = sets.find(s => s.code === activeSet);
-  const chips = sets.map(s => `
-    <button class="vg-set-chip ${s.code === activeSet ? 'vg-chip-active' : ''}" data-hvg-set="${esc(s.code)}">
-      <span class="vg-chip-name">${esc(s.name)}</span>
-      <span class="vg-chip-year">${(s.releaseDate || '').slice(0, 4)}</span>
-    </button>`).join('');
-
-  // Category toggle — show available print tiers for this set
-  const showAnyToggle = show1edToggle || showShadowless;
-  const catToggle = showAnyToggle ? `<div class="vg-cat-row">
-    <button class="vg-cat-btn${_hvgCategory === 'unlimited' ? ' vg-cat-active' : ''}" data-hvg-cat="unlimited">Unlimited</button>
-    ${showShadowless ? `<button class="vg-cat-btn${_hvgCategory === 'shadowless' ? ' vg-cat-active' : ''}" data-hvg-cat="shadowless">Shadowless</button>` : ''}
-    ${show1edToggle ? `<button class="vg-cat-btn${_hvgCategory === '1ed' ? ' vg-cat-active' : ''}" data-hvg-cat="1ed">1st Edition</button>` : ''}
-  </div>` : '';
-
-  // Refresh status line (not shown for JP)
-  const tierLabel = is1ed ? '1st Ed' : isShadowless ? 'Shadowless' : 'PSA';
-  const refreshLabel = is1ed ? 'Refresh 1st Ed prices' : isShadowless ? 'Refresh Shadowless prices' : 'Refresh PSA prices';
-  const refreshStatusText = isJP ? '' :
-    liveCount === cards.length ? `${cards.length} live ${tierLabel} prices` :
-    liveCount === 0 ? `Prices are estimated — no live ${isVariant ? tierLabel + ' ' : ''}data yet` :
-    `${liveCount}/${cards.length} with live ${tierLabel} prices`;
-  const refreshLine = isJP ? '' : `<div class="home-vintage-refresh-line">
-    <span class="home-vintage-refresh-status" id="homeVintageRefreshStatus">${refreshStatusText}</span>
-    <button class="home-vintage-refresh-btn" id="homeVintageRefreshBtn">${refreshLabel}</button>
-  </div>`;
-
-  if (!visibleTabs.length) {
-    const emptyMsg = isVariant
-      ? `No ${tierLabel} ${esc(setInfo?.name || 'set')} prices fetched yet — tap "${refreshLabel}" to load them.`
-      : `No ${esc(setInfo?.name || 'set')} cards within your ${fmtGBPDirect(budget)} budget.`;
-    area.innerHTML = `
-      ${catToggle}
-      <div class="vg-set-chips">${chips}</div>
-      ${refreshLine}
-      <div class="home-empty" style="padding:16px 0">${emptyMsg}</div>`;
-    return;
-  }
-
-  // Resolve active tab (persisted across re-renders via area.dataset)
-  const prevTab = area.dataset.hvgTab || '';
-  const resolvedTab = visibleTabs.find(t => String(t) === prevTab) ?? visibleTabs[0];
-  area.dataset.hvgTab = String(resolvedTab);
-
-  const tabBar = visibleTabs.map(t => `
-    <button class="ptab ${t === resolvedTab ? 'ptab-active' : ''}" data-hvtab="${esc(String(t))}">${_HVG_TAB_LABELS[t]}</button>`
-  ).join('');
-
-  const activeTiles = _hvgBuildTiles(gradeCards[resolvedTab], resolvedTab);
-
-  area.innerHTML = `
-    ${catToggle}
-    <div class="vg-set-chips">${chips}</div>
-    ${refreshLine}
-    <div class="predict-tab-bar home-tab-bar">${tabBar}</div>
-    <section class="home-section-wrap home-vintage-panel">
-      <div class="home-scroll-row">${activeTiles}</div>
-    </section>`;
-}
-
-function _hvgBuildTiles(entries, tabKey) {
-  if (!entries || !entries.length) return '<div class="home-empty">Nothing at this grade within your budget.</div>';
-  return entries.map(({ card, gbp, grade }) => {
-    const ds = _vgDealScore(card);
-    const sc = ds >= 30 ? 'sig-strong-buy' : ds >= 0 ? 'sig-buy' : 'sig-hold';
-    const sigCls   = tabKey === 'reco' && grade ? sc   : null;
-    const sigLabel = tabKey === 'reco' && grade ? `PSA ${grade}` : null;
-    const scoreHtml = `<span class="vg-score ${ds >= 0 ? 'vg-score-pos' : 'vg-score-neg'}" style="font-size:9px">${ds > 0 ? '+' : ''}${ds}</span>`;
-    return _homeTile(card.i, getCardImg(card) || '', card.n, fmtGBPDirect(gbp),
-      sigCls, sigLabel, '', card.s || '', { scoreBadgeHtml: scoreHtml });
-  }).join('');
-}
-
-let _hvgRefreshing = false;
-async function _hvgRefreshPrices() {
-  if (_hvgRefreshing || !searchIndex.length) return;
-  _hvgRefreshing = true;
-  const isJP = _hvgLang === 'jp';
-  const is1ed = _hvgCategory === '1ed';
-  const isShadowless = _hvgCategory === 'shadowless';
-  const activeSet = isJP ? _hvgSelectedSetJP : _hvgSelectedSet;
-  const allCards = searchIndex.filter(c =>
-    c.sc === activeSet && (isJP ? c.lang === 'JP' : c.lang !== 'JP'));
-
-  // Only refresh cards missing today-fresh data for the active category
-  const toRefresh = allCards.filter(c => {
-    if (is1ed) {
-      const pd = _getCached1edPrice(c.i);
-      return !pd || !(pd.pcPsa10 > 0) || !_priceCacheIsValid(pd._ts);
-    }
-    if (isShadowless) {
-      const pd = _getCachedShadowlessPrice(c.i);
-      return !pd || !(pd.pcPsa10 > 0) || !_priceCacheIsValid(pd._ts);
-    }
-    const pd = getCachedPrice(c.i);
-    return !pd || !(pd.pcPsa10 > 0) || !_priceCacheIsValid(pd._ts);
-  });
-
-  const btn = document.getElementById('homeVintageRefreshBtn');
-  const status = document.getElementById('homeVintageRefreshStatus');
-  if (!toRefresh.length) {
-    if (status) status.textContent = 'All prices up to date';
-    _hvgRefreshing = false;
-    return;
-  }
-  if (btn) { btn.disabled = true; btn.textContent = `0/${toRefresh.length}…`; }
-
-  let done = 0, cursor = 0;
-  const update = () => {
-    const b = document.getElementById('homeVintageRefreshBtn');
-    if (b) b.textContent = `${done}/${toRefresh.length}…`;
-  };
-  const worker = async () => {
-    while (cursor < toRefresh.length) {
-      const card = toRefresh[cursor++];
-      try {
-        if (is1ed) await _hvg1edFetchOne(card);
-        else if (isShadowless) await _hvgShadowlessFetchOne(card);
-        else await psRefreshOne(card.i);
-      } catch {}
-      done++;
-      update();
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(3, toRefresh.length) }, worker));
-  _hvgRefreshing = false;
-  _homeVintageHash = '';
-  _renderHomeVintage();
-}
 
 // Find the best qualifying strategy for a card: must be low risk, strong hold
 // (ROI >= 80%), and within budget. Cards with only medium/high-risk or weak
@@ -23133,232 +20008,24 @@ function cardRecommendedBuy(card, fx) {
   const hc = _getHoldCoreCached(card);
   if (!hc || !hc.ok || !Array.isArray(hc.strategies)) return null;
   const budget = getMaxBudgetGBP();
-  const capped = budget < BUDGET_DEFAULT;
-
-  let pick = hc.bestLongTermPick || null;
-  let kind = 'best';
-  const pricedOut = pick && !pick.isOwnedSlab && capped && (pick.today * fx) > budget;
-  if (!pick || pricedOut) {
-    pick = _pickCollectorEntry(hc.strategies, budget, fx);
-    kind = 'collector';
-  }
+  const best = hc.bestLongTermPick || null;
+  // The same Gold rule the card page uses, so a list never names a different
+  // grade from the page it opens.
+  const pick = _medalPicks({
+    pool: _slabOnlyCandidates(hc.strategies, card, hc.strategies), allStrategies: hc.strategies,
+    bestPick: best, bestPickOverBudget: !!best && !best.isOwnedSlab && budget < BUDGET_DEFAULT && (best.today * fx) > budget,
+    maxBudgetGBP: budget, fx, opts: { card, variant: 'unlimited' },
+  }).gold;
   if (!pick) return null;
 
   const label = /^psa\d+$/.test(pick.key) ? pick.key.replace('psa', 'PSA ')
               : pick.key === 'raw' ? 'Raw'
               : pick.key === 'ace' ? 'ACE slab'
               : pick.label;
-  return { label, gbp: pick.today * fx, roi: pick.roi, kind, key: pick.key };
-}
-
-function _bestInBudgetPick(card, maxBudget, fx) {
-  if (!card || typeof computeHoldCore !== 'function') return null;
-  const hc = _getHoldCoreCached(card);
-  if (!hc.ok) return null;
-  const candidates = (hc.strategies || []).filter(
-    s => s.key !== 'gamble' && s.risk === 'low' && s.roi > 0 && s.today * fx <= maxBudget
-  );
-  const pick = candidates.length ? _pickBestLTP(candidates, hc.strategies) : null;
-  if (!pick) return null;
-  const displayGBP = pick.today * fx;
-  const stratLabel = pick.key === 'raw' ? 'Raw' : pick.key.startsWith('psa') ? pick.key.replace('psa', 'PSA ') : '';
-  return { pick, displayGBP, stratLabel };
-}
-
-function _renderHomeWishlist() {
-  const list = $('homeWishList'), countEl = $('homeWishCount');
-  if (!list) { _renderHomeCombinedWishlist(); return; }
-  if (wishlist.length === 0) {
-    if (countEl) countEl.textContent = '0';
-    list.innerHTML = '<div class="home-empty">No wishlisted cards yet.<br>Tap ♥ on any card to add it.</div>';
-    _homeWishHash = '';
-    return;
-  }
-  const maxBudget = getMaxBudgetGBP();
-  const hash = _homeItemHash(wishlist, maxBudget);
-  if (hash === _homeWishHash && list.querySelector('.home-card-tile')) return;
-  _homeWishHash = hash;
-  const fx = (typeof fxRate === 'number' && fxRate > 0) ? fxRate : 0.79;
-  const tiles = wishlist.flatMap(w => {
-    const card = getCardById(w.id);
-    if (!card) return [];
-    const hc = _getHoldCoreCached(card);
-    const budgetPick = hc.ok ? _bestInBudgetPick(card, maxBudget, fx) : null;
-    const filtered = hc.ok && !budgetPick; // has data but no qualifying strategy
-    let displayGBP, stratLabel = '';
-    if (budgetPick) {
-      displayGBP = budgetPick.displayGBP;
-      stratLabel = budgetPick.stratLabel;
-    } else {
-      const cached = getCachedPrice(w.id) || getLastKnownPrice(w.id);
-      const usd = cached ? (cached.pcUngraded || cached.market || cached.mid || card.p) : card.p;
-      displayGBP = usdToGbp(usd) || 0;
-    }
-    const target = w.targetGBP || 0;
-    let alertClass = 'alert-far', alertLabel = 'Watching';
-    if (target > 0) {
-      if (displayGBP <= target) { alertClass = 'alert-buy'; alertLabel = 'BUY NOW'; }
-      else if (displayGBP <= target * 1.10) { alertClass = 'alert-watch'; alertLabel = 'Close'; }
-    }
-    // Set, then rarity and number — the identifying line Collectr shows under
-    // the name. The target and the strategy follow, since those are ours.
-    const subParts = [];
-    const _setName = w.set || card.s || '';
-    if (_setName) subParts.push(_setName);
-    const _rar = (typeof _RARITY_LABELS !== 'undefined' && _RARITY_LABELS[cardRarityCode(card)]) || card.r || '';
-    const _num = card.cn ? `${card.cn}${card.sr ? '/' + card.sr : ''}` : '';
-    if (_rar || _num) subParts.push([_rar, _num].filter(Boolean).join(' • '));
-    if (target > 0) subParts.push(`Target: ${fmtGBPDirect(target)}`);
-    if (stratLabel) subParts.push(stratLabel);
-    const urgentBuy = !!budgetPick && budgetPick.pick.roi >= 150;
-    return [_homeTile(w.id, w.img, w.name, displayGBP > 0 ? fmtGBPDirect(displayGBP) : '—', alertClass, alertLabel, '', subParts.join(' · '),
-      { hidden: filtered, urgentBuy, scoreBadgeHtml: card ? _cardScoreBadgeHtml(card) : '' })];
-  });
-  const visibleCount = tiles.filter(t => !t.includes('style="display:none"')).length;
-  if (countEl) countEl.textContent = visibleCount;
-  list.innerHTML = tiles.length
-    ? tiles.join('')
-    : '<div class="home-empty">No wishlist cards yet.<br>Tap ♥ on any card to add it.</div>';
-  _setupTileEvents(list, id => {
-    wishlist = wishlist.filter(w => w.id !== id);
-    saveWishlist(); renderWishlist(); updateWishlistButton();
-    _renderHomeWishlist();
-  });
-}
-
-function _renderHomeWatchlist() {
-  const list = $('homeWatchList'), countEl = $('homeWatchCount');
-  if (!list) { _renderHomeCombinedWishlist(); return; }
-  if (watchlist.length === 0) {
-    if (countEl) countEl.textContent = '0';
-    list.innerHTML = '<div class="home-empty">No cards being watched yet.<br>Tap "Watch" on any card to track it.</div>';
-    _homeWatchHash = '';
-    return;
-  }
-  const maxBudget = getMaxBudgetGBP();
-  const hash = _homeItemHash(watchlist, maxBudget);
-  if (hash === _homeWatchHash && list.querySelector('.home-card-tile')) return;
-  _homeWatchHash = hash;
-  const fx = (typeof fxRate === 'number' && fxRate > 0) ? fxRate : 0.79;
-  const alerts = (typeof computeActiveAlerts === 'function') ? computeActiveAlerts() : [];
-  const alertMap = Object.fromEntries(alerts.map(a => [a.id, a]));
-  const tiles = watchlist.flatMap(w => {
-    const card = getCardById(w.id);
-    if (!card) return [];
-    const hc = _getHoldCoreCached(card);
-    const budgetPick = hc.ok ? _bestInBudgetPick(card, maxBudget, fx) : null;
-    const filtered = hc.ok && !budgetPick; // has data but no qualifying strategy
-    let displayGBP, stratLabel = '';
-    if (budgetPick) {
-      displayGBP = budgetPick.displayGBP;
-      stratLabel = budgetPick.stratLabel;
-    } else {
-      const cached = getCachedPrice(w.id) || getLastKnownPrice(w.id);
-      const usd = cached ? (cached.pcUngraded || cached.market || cached.mid || card.p) : card.p;
-      displayGBP = usdToGbp(usd) || 0;
-    }
-    const a = alertMap[w.id];
-    const signal = a ? a.signal : (w.addedSignal || '—');
-    const triggered = a ? (a.triggered && a.dismissedFor !== a.signal) : false;
-    const sc = signal === 'STRONG BUY' ? 'sig-strong-buy' : signal === 'BUY' ? 'sig-buy' : signal === 'SELL' ? 'sig-sell' : 'sig-hold';
-    const subParts = [];
-    if (w.set) subParts.push(w.set);
-    if (stratLabel) subParts.push(stratLabel);
-    const urgentBuy = !!budgetPick && budgetPick.pick.roi >= 150;
-    return [_homeTile(w.id, w.img, w.name,
-      displayGBP > 0 ? fmtGBPDirect(displayGBP) : '—',
-      sc, signal,
-      triggered ? 'alert-tile' : '',
-      subParts.join(' · '), { hidden: filtered, urgentBuy, scoreBadgeHtml: card ? _cardScoreBadgeHtml(card) : '' })];
-  });
-  const visibleCount = tiles.filter(t => !t.includes('style="display:none"')).length;
-  if (countEl) countEl.textContent = visibleCount;
-  list.innerHTML = tiles.length
-    ? tiles.join('')
-    : '<div class="home-empty">No watched cards meet the criteria: low risk, strong hold, within budget.</div>';
-  _setupTileEvents(list, id => {
-    const idx = watchlist.findIndex(w => w.id === id);
-    if (idx >= 0) { watchlist.splice(idx, 1); saveWatchlist(); }
-    _renderHomeWatchlist();
-  });
+  return { label, gbp: pick.today * fx, roi: pick.roi, key: pick.key };
 }
 
 // ── Combined Wishlist (watchlist + wishlist merged for home dashboard) ──────
-let _homeWishlistMergedHash = '';
-function _renderHomeCombinedWishlist() {
-  const list = $('homeWishlistMerged'), countEl = $('homeWishlistCount');
-  if (!list) return;
-  const maxBudget = getMaxBudgetGBP();
-  const fx = (typeof fxRate === 'number' && fxRate > 0) ? fxRate : 0.79;
-  const hash = _homeItemHash([...wishlist, ...watchlist], maxBudget);
-  if (hash === _homeWishlistMergedHash && list.querySelector('.home-card-tile')) return;
-  _homeWishlistMergedHash = hash;
-
-  const alerts = (typeof computeActiveAlerts === 'function') ? computeActiveAlerts() : [];
-  const alertMap = Object.fromEntries(alerts.map(a => [a.id, a]));
-  const watchIds = new Set(watchlist.map(w => w.id));
-
-  // Merge: watchlist first, then wishlist items not already in watchlist
-  const merged = [
-    ...watchlist,
-    ...wishlist.filter(w => !watchIds.has(w.id)),
-  ];
-
-  if (merged.length === 0) {
-    if (countEl) countEl.textContent = '0';
-    list.innerHTML = '<div class="home-empty">No cards added yet.<br>Tap ♥ or Watch on any card.</div>';
-    return;
-  }
-
-  const tiles = merged.flatMap(w => {
-    const card = getCardById(w.id);
-    if (!card) return [];
-    const isWatch = watchIds.has(w.id);
-    const hc = _getHoldCoreCached(card);
-    const budgetPick = hc.ok ? _bestInBudgetPick(card, maxBudget, fx) : null;
-    const filtered = hc.ok && !budgetPick;
-    let displayGBP, stratLabel = '';
-    if (budgetPick) {
-      displayGBP = budgetPick.displayGBP;
-      stratLabel = budgetPick.stratLabel;
-    } else {
-      const cached = getCachedPrice(w.id) || getLastKnownPrice(w.id);
-      const usd = cached ? (cached.pcUngraded || cached.market || cached.mid || card.p) : card.p;
-      displayGBP = usdToGbp(usd) || 0;
-    }
-    let alertClass, alertLabel;
-    if (isWatch) {
-      const a = alertMap[w.id];
-      const signal = a ? a.signal : (w.addedSignal || '—');
-      alertClass = signal === 'STRONG BUY' ? 'sig-strong-buy' : signal === 'BUY' ? 'sig-buy' : signal === 'SELL' ? 'sig-sell' : 'sig-hold';
-      alertLabel = signal;
-    } else {
-      const target = w.targetGBP || 0;
-      if (target > 0 && displayGBP <= target) { alertClass = 'alert-buy'; alertLabel = 'BUY NOW'; }
-      else if (target > 0 && displayGBP <= target * 1.10) { alertClass = 'alert-watch'; alertLabel = 'Close'; }
-      else { alertClass = 'alert-far'; alertLabel = 'Watching'; }
-    }
-    const subParts = [];
-    if (!isWatch && w.targetGBP > 0) subParts.push(`Target: ${fmtGBPDirect(w.targetGBP)}`);
-    else if (w.set) subParts.push(w.set);
-    if (stratLabel) subParts.push(stratLabel);
-    const urgentBuy = !!budgetPick && budgetPick.pick.roi >= 150;
-    return [_homeTile(w.id, w.img, w.name, displayGBP > 0 ? fmtGBPDirect(displayGBP) : '—', alertClass, alertLabel, '', subParts.join(' · '), { hidden: filtered, urgentBuy })];
-  });
-
-  const visible = tiles.filter(t => !t.includes('style="display:none"')).length;
-  if (countEl) countEl.textContent = visible;
-  list.innerHTML = tiles.length ? tiles.join('') : '<div class="home-empty">No cards to show within your budget.</div>';
-
-  _setupTileEvents(list, id => {
-    const inWish = wishlist.findIndex(w => w.id === id);
-    if (inWish >= 0) { wishlist.splice(inWish, 1); saveWishlist(); renderWishlist(); updateWishlistButton(); }
-    const inWatch = watchlist.findIndex(w => w.id === id);
-    if (inWatch >= 0) { watchlist.splice(inWatch, 1); saveWatchlist(); }
-    _homeWishlistMergedHash = '';
-    _renderHomeCombinedWishlist();
-  });
-}
 
 // ── Consider Grading: PSA vs ACE ROI for wishlist / watchlist cards ─────────
 // ---- Shared grading-analysis helpers (used by Consider Grading + Reco Consider Grading) ----
@@ -23487,7 +20154,6 @@ function _renderGradeItemHTML({ card, name, img, rawGBP, p10GBP, psaFeeGBP, psaP
 
 // ---- Grade modal + inline list helpers ----
 
-const GRADE_LIST_LIMIT = 5;
 const _gradeAllItems = { collection: [], wishlist: [], reco: [] };
 let _gradeModalItems = [];
 let _gradeModalSort  = 'roi-desc';
@@ -23553,17 +20219,14 @@ function _setupGradeModal() {
 function _renderGradeListInline(container, items, src, title, emptyMsg) {
   _gradeAllItems[src] = items;
   if (!items.length) { container.innerHTML = `<div class="home-empty">${emptyMsg}</div>`; return; }
-  const shown = items.slice(0, GRADE_LIST_LIMIT);
-  const more  = items.length - GRADE_LIST_LIMIT;
-  container.innerHTML = shown.map(_renderGradeItemHTML).join('') +
-    (more > 0 ? `<button class="grade-view-more-btn" data-grade-viewall="${esc(src)}" data-grade-title="${esc(title)}">View all ${items.length}</button>` : '');
-  if (!container._gradingClickAdded) {
-    container._gradingClickAdded = true;
-    container.addEventListener('click', e => {
-      const row = e.target.closest('.home-grading-item[data-id]');
-      if (row) { go('predict'); setTimeout(() => { try { selectCard(row.dataset.id); } catch {} }, 80); }
+  const n = Math.max(3, Math.floor(_fitRows(190, 6) / 2));
+  container.innerHTML = items.slice(0, n).map(r => {
+    const ace = r.aceROI > r.psaROI, p10 = ace ? r.aceProfit : r.psaProfit, p9 = ace ? r.ace9Profit : r.psa9Profit;
+    return _finderRow(r.card, {
+      grade: 'raw', why: `${ace ? 'ACE' : 'PSA'}, ${_signedGBP(p9)} at a 9`,
+      col: _signedGBP(p10), colCap: 'at a 10', cls: p10 > 0 ? 'is-up' : 'is-down', gbp: r.rawGBP, cap: 'Raw',
     });
-  }
+  }).join('') + (items.length > n ? `<button class="more-btn" type="button" data-grade-viewall="${esc(src)}" data-grade-title="${esc(title)}">Compare all ${items.length}</button>` : '');
 }
 
 let _homeGradingHash = '';
@@ -23573,10 +20236,10 @@ function _renderHomeConsiderGrading() {
   if (!wishList) return;
   const wishItems = _buildGradeItems(wishlist);
   const hash = wishlist.map(w => w.id).join('|');
-  if (hash === _homeGradingHash && wishList.querySelector('.home-grading-item')) return;
+  if (hash === _homeGradingHash && wishList.querySelector('.wl-row')) return;
   _homeGradingHash = hash;
-  _renderGradeListInline(wishList, wishItems, 'wishlist', 'Wishlist — Consider Grading',
-    'No wishlist cards with PSA 10 data yet.<br>Add cards to your wishlist and sync prices.');
+  _renderGradeListInline(wishList, wishItems, 'wishlist', 'Worth grading from your watchlist',
+    'Nothing on your watchlist is worth grading at today\'s prices.');
   if (wishCountEl) wishCountEl.textContent = wishItems.length;
   _setupGradeModal();
 }
@@ -23590,23 +20253,15 @@ function _renderRecoConsiderGrading(recoItems) {
   const items = _buildGradeItems(normalized);
   if (countEl) countEl.textContent = items.length;
 
-  _renderGradeListInline(list, items, 'reco', 'Recommended — Consider Grading',
-    'No recommended cards with grading ROI data yet — sync prices to populate.');
+  _renderGradeListInline(list, items, 'reco', 'Worth grading from best buys',
+    'Nothing here is worth grading at today\'s prices.');
 
   _setupGradeModal();
 }
 
 function setupPageNav() {
   // --- Relocate existing sections into their target pages -----------
-  const discoverMount = document.getElementById('discoverMount');
   const toolsMount = document.getElementById('toolsMount');
-  if (discoverMount) {
-    // Order: existing Top 10 Value Picks, then Top 50 by Grade.
-    const vp = document.getElementById('valuePicksSection');
-    const t50 = document.getElementById('top50Section');
-    if (vp) discoverMount.appendChild(vp);
-    if (t50) discoverMount.appendChild(t50);
-  }
   if (toolsMount) {
     const ps = document.getElementById('priceSyncSection');
     const how = document.querySelector('.inputs-column .how-card') || document.querySelector('details.how-card');
@@ -23626,23 +20281,25 @@ function setupPageNav() {
   const buttons = Array.from(document.querySelectorAll('.page-nav-btn[data-page]'));
   const pages = {
     home: document.getElementById('pageHome'),
+    ideas: document.getElementById('pageIdeas'),
     predict: document.getElementById('pagePredict'),
-    discover: document.getElementById('pageDiscover'),
     tools: document.getElementById('pageTools'),
     budget: document.getElementById('pageBudget'),
     vintage: document.getElementById('pageVintage'),
-
     know: document.getElementById('pageKnow'),
-    standouts: document.getElementById('pageStandouts'),
-    analysis: document.getElementById('pageAnalysis'),
     pokedex: document.getElementById('pagePokedex'),
   };
 
   function go(page) {
+    // Addresses from before Discover and Standouts became tabs of Ideas.
+    if (page === 'discover')  { _ideasTab = 'under'; page = 'ideas'; }
+    if (page === 'standouts') { _ideasTab = 'grade'; page = 'ideas'; }
+    if (page === 'cards') page = 'predict';
+    if (page === 'analysis') page = 'budget';
     if (!pages[page]) page = 'home';
     if (page === 'predict' && _currentPage !== 'predict') _prevPage = _currentPage;
     _currentPage = page;
-    closeHomePip();
+    document.activeElement?.blur?.();
     // Hide first, then show. The old loop forced a synchronous layout
     // (offsetWidth) to restart the entry animation while the outgoing page
     // could still be displayed — laying out both pages, and then the new one
@@ -23655,25 +20312,28 @@ function setupPageNav() {
     });
     const target = pages[page];
     if (target) { target.style.display = ''; target.classList.add('pkm-page-in'); }
-    buttons.forEach(b => b.classList.toggle('active', b.dataset.page === page));
-    const fab = document.getElementById('filterFab');
-    if (fab) fab.style.display = (page === 'predict') ? '' : 'none';
-    document.getElementById('pageNav')?.classList.toggle('has-ctx', page === 'predict');
-    if (page === 'discover' && !window._urRanOnce) {
-      window._urRanOnce = true;
-      setTimeout(() => { try { urRunScan(); } catch (e) {} }, 100);
-    }
+    // Pages reached from the More sheet light up More, so the bar always says
+    // where you are.
+    const inBar = buttons.some(b => b.dataset.page === page);
+    buttons.forEach(b => {
+      const on = b.dataset.page === page;
+      b.classList.toggle('active', on);
+      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    document.getElementById('navMore')?.classList.toggle('active', !inBar);
+    document.querySelectorAll('[data-hmp-page]').forEach(b => b.classList.toggle('is-on', b.dataset.hmpPage === page));
+    document.documentElement.dataset.page = page;
     if (page === 'home') { renderHomeDashboard(); _syncOnHomeNav(); }
+    if (page === 'ideas') { try { renderIdeasPage(); } catch(e) { console.error(e); } }
+    if (page === 'predict' && !target?.classList.contains('cv-open')) { try { renderSearchHome(); } catch(e) {} }
     if (page === 'tools') { try { _loadMapQ(); _updateMapQBadge(); } catch(e) {} }
     if (page === 'budget') { try { renderBudgetPage(); } catch(e) {} }
     if (page === 'vintage') { try { renderVintagePage(); } catch(e) {} }
 
     if (page === 'know') { try { _pknOnNavigate(); } catch(e) {} }
-    if (page === 'standouts') { try { renderStandouts(); } catch(e) {} }
-    if (page === 'analysis') { try { renderAiAnalysisPage(); } catch(e) {} }
     if (page === 'pokedex') { try { renderPokedexPage(); } catch(e) {} }
     // URL + title: cards get their own address (#cardId); other pages reset to page hash
-    if (page === 'predict' && selectedCard) {
+    if (page === 'predict' && selectedCard && target?.classList.contains('cv-open')) {
       try { history.replaceState({ cardId: selectedCard.i }, '', '#' + selectedCard.i); } catch(e) {}
     } else {
       if (page !== 'predict') document.title = 'Pokémon Price Predictor';
@@ -23682,23 +20342,6 @@ function setupPageNav() {
     window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
   }
   window.go = go;
-
-  // Wire "View all" / "Refresh" buttons on the home page
-  document.getElementById('homeOpenWishlist')?.addEventListener('click', () => openHomeViewAll('Wishlist', _buildWishlistItems()));
-  document.getElementById('homeOpenWatchlist')?.addEventListener('click', () => openHomeViewAll('Watchlist', _buildWatchlistItems()));
-  setupHomeViewAll();
-  setupHomeScrollControls();
-  document.getElementById('homeRecoRefresh')?.addEventListener('click', () => _renderHomeReco(true));
-  document.getElementById('homeTopPicksRefresh')?.addEventListener('click', () => { _topPicksCache = null; _renderHomeTopPicks(true); });
-  document.getElementById('homeRefreshAll')?.addEventListener('click', () => {
-    const btn = document.getElementById('homeRefreshAll');
-    if (btn) { btn.classList.add('spinning'); setTimeout(() => btn.classList.remove('spinning'), 600); }
-    try { renderHomePullbacks(); } catch {}
-    _renderHomeWishlist();
-    _renderHomeWatchlist();
-    _renderHomeReco(true);
-    _homeVintageHash = ''; try { _renderHomeVintage(); } catch(e) {}
-  });
 
   // Hold Strategy AI analysis toggle. Collapsed by default so the buy options
   // sit at the top of the panel; the choice is remembered per device.
@@ -23724,30 +20367,13 @@ function setupPageNav() {
     });
   })();
 
-  // Breadcrumb navigation. Delegated — the head is re-rendered per card.
-  document.addEventListener('click', e => {
-    const b = e.target.closest('#cdCrumbs button[data-crumb]');
-    if (!b) return;
-    e.preventDefault();
-    if (b.dataset.crumb === 'home') { try { go('home'); } catch {} return; }
-    if (b.dataset.crumb === 'set' && selectedCard) {
-      // Same destination the set name under the title goes to, so the two
-      // cannot disagree about what "the set" means.
-      const setEl = document.getElementById('cdPhSet');
-      if (setEl) setEl.click();
-    }
-  });
   // The set name under the title opens that set's card list.
   document.getElementById('cdPhSet')?.addEventListener('click', e => {
     e.preventDefault();
     if (!selectedCard) return;
     const name = selectedCard.s || (typeof setsData !== 'undefined' && setsData?.[selectedCard.sc]?.name) || '';
     if (!name) return;
-    try {
-      go('cards');
-      const inp = document.getElementById('searchInput') || document.querySelector('input[placeholder*="earch" i]');
-      if (inp) { inp.value = name; inp.dispatchEvent(new Event('input', { bubbles: true })); }
-    } catch {}
+    openSearch(name);
   });
 
   // Price-history range toggles. Delegated because the panels are re-rendered
@@ -23757,6 +20383,13 @@ function setupPageNav() {
     if (!btn) return;
     e.preventDefault();
     _phRange = btn.dataset.phRange;
+    try { renderPriceHistory(); } catch {}
+  });
+
+  document.addEventListener('click', e => {
+    const m = e.target.closest('[data-ph-mode]');
+    if (!m) return;
+    _phMode = m.dataset.phMode;
     try { renderPriceHistory(); } catch {}
   });
 
@@ -23830,20 +20463,21 @@ function setupPageNav() {
     const goBtn   = document.getElementById('homeBudgetGo');
     if (!slider || !inputEl || !goBtn) return;
 
+    let _budgetTimer = null;
     function applyBudget(gbp, rebuild) {
       const noLimit = !isFinite(gbp) || gbp >= BUDGET_DEFAULT;
       slider.value  = noLimit ? 5000 : Math.min(Math.max(Math.round(gbp), 100), 5000);
       inputEl.value = noLimit ? '' : Math.round(gbp);
       localStorage.setItem(BUDGET_KEY, noLimit ? String(BUDGET_DEFAULT) : String(Math.round(gbp)));
       if (rebuild) {
-        _renderHomeReco(true);
-        _renderHomeWishlist();
-        _renderHomeWatchlist();
-        _homeVintageHash = ''; try { _renderHomeVintage(); } catch(e) {}
-        // Standouts filters on the same budget but was never told when it
-        // changed, so it kept listing cards the new limit excludes.
-        try { renderStandouts(); } catch {}
-        try { renderHomePullbacks(); } catch {}
+        // Every list on the page reads the limit, so all of them are stale.
+        // Dragging the slider fires continuously; rebuild once it settles.
+        _recoCached = null;
+        clearTimeout(_budgetTimer);
+        _budgetTimer = setTimeout(() => {
+          if (_pageShown('pageIdeas')) renderIdeasPage();
+          if (_pageShown('pageHome')) renderHomeDashboard();
+        }, 250);
       }
     }
 
@@ -23885,20 +20519,22 @@ function setupPageNav() {
     sel.addEventListener('change', () => {
       _displayCurrency = sel.value;
       localStorage.setItem(DISP_CURRENCY_KEY, _displayCurrency);
-      _renderHomeWishlist();
-      _renderHomeWatchlist();
-      _renderHomeReco(true);
       if (_lastLiveData) renderLivePrice(_lastLiveData);
-      if (selectedCard) updateAll();
+      if (selectedCard) { updateAll(); try { renderCardPageHead(selectedCard); renderCardDecision(selectedCard); } catch {} }
     });
   })();
 
-  document.getElementById('signalJumpHold')?.addEventListener('click', () => {
-    $('holdStrategySection')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  buttons.forEach(b => b.addEventListener('click', () => {
+    if (b.dataset.page === 'predict') { openSearch(); return; }
+    if (b.dataset.page === 'home' && _wlEditing) _wlEditing = false;
+    go(b.dataset.page);
+  }));
+  window.addEventListener('hashchange', () => {
+    const h = decodeURIComponent((location.hash || '#home').replace('#', ''));
+    if (pages[h] || h === 'discover' || h === 'standouts') go(h);
+    else if (getCardById(h)) openCard(h);
+    else go('home');
   });
-
-  buttons.forEach(b => b.addEventListener('click', () => go(b.dataset.page)));
-  window.addEventListener('hashchange', () => go((location.hash || '#home').replace('#', '')));
   document.getElementById('navAskCtx')?.addEventListener('click', aiOpenPanel);
   document.getElementById('navFilterCtx')?.addEventListener('click', openScreener);
 
@@ -23908,7 +20544,7 @@ function setupPageNav() {
   //   #<cardId>   — set by selectCard() / pwaPushCard, works as a bookmark
   const _deepCard = new URLSearchParams(location.search).get('card');
   const initial = (location.hash || '#home').replace('#', '');
-  const isKnownPage = ['home', 'predict', 'discover', 'tools', 'budget', 'vintage', 'know', 'standouts', 'analysis', 'pokedex'].includes(initial);
+  const isKnownPage = !!pages[initial] || initial === 'discover' || initial === 'standouts';
   const _hashCard = !isKnownPage && initial ? initial : null;
   const cardToOpen = _deepCard || _hashCard;
   if (cardToOpen) {
@@ -23916,115 +20552,25 @@ function setupPageNav() {
     setTimeout(() => { try { selectCard(cardToOpen); } catch(e) {} }, 300);
   } else {
     go(isKnownPage ? initial : 'home');
+    if (_currentPage === 'predict') _prevPage = 'predict';
   }
-
-  // ── Liquid glass tab bar: specular + sliding pill ──────────────
-  const nav = document.getElementById('pageNav');
-  const pill = document.getElementById('navPill');
-
-  // Vertical at ≥821px (sidebar), and on iPhone Duo whenever the app shell
-  // reports the status bar in a side column (nav rail; see style.css).
-  const _isVerticalNav = () => window.matchMedia('(min-width: 821px)').matches
-    || /^(left|right)$/.test(document.documentElement.dataset.navRail || '');
-
-  function _positionPill(activeBtn) {
-    if (!pill || !nav || !activeBtn) return;
-    const navRect = nav.getBoundingClientRect();
-    const btnRect = activeBtn.getBoundingClientRect();
-    if (_isVerticalNav()) {
-      pill.style.top    = (btnRect.top  - navRect.top)  + 'px';
-      pill.style.height = btnRect.height + 'px';
-      pill.style.left   = '5px';
-      pill.style.width  = 'calc(100% - 10px)';
-    } else {
-      pill.style.left   = (btnRect.left - navRect.left) + 'px';
-      pill.style.width  = btnRect.width + 'px';
-      pill.style.top    = '';
-      pill.style.height = '';
-    }
-  }
-
-  // Move pill after every page switch — wire onto button clicks after the fact
-  buttons.forEach(b => {
-    b.addEventListener('click', () => requestAnimationFrame(() => _positionPill(nav?.querySelector('.page-nav-btn.active'))));
-  });
-
-  // Re-position pill on resize (orientation change / window drag)
-  window.addEventListener('resize', () => {
-    requestAnimationFrame(() => _positionPill(nav?.querySelector('.page-nav-btn.active')));
-  }, { passive: true });
-
-  // Initial pill position — defer until layout is settled
-  function _initPill() {
-    const activeBtn = nav?.querySelector('.page-nav-btn.active');
-    if (!pill || !activeBtn) return;
-    pill.style.transition = 'none';
-    _positionPill(activeBtn);
-    requestAnimationFrame(() => { if (pill) pill.style.transition = ''; });
-  }
-  requestAnimationFrame(() => requestAnimationFrame(_initPill));
-
-  // Specular light follows pointer / touch along the bar
-  const hoverBubble = document.getElementById('navHoverBubble');
-  function _showHoverBubble(btn) {
-    if (!hoverBubble || !nav || !btn) return;
-    const navRect = nav.getBoundingClientRect();
-    const btnRect = btn.getBoundingClientRect();
-    if (_isVerticalNav()) {
-      hoverBubble.style.top    = (btnRect.top  - navRect.top)  + 'px';
-      hoverBubble.style.height = btnRect.height + 'px';
-      hoverBubble.style.left   = '5px';
-      hoverBubble.style.width  = 'calc(100% - 10px)';
-    } else {
-      hoverBubble.style.left  = (btnRect.left - navRect.left) + 'px';
-      hoverBubble.style.width = btnRect.width + 'px';
-      hoverBubble.style.top    = '';
-      hoverBubble.style.height = '';
-    }
-    hoverBubble.style.opacity = '1';
-    hoverBubble.style.transform = 'scale(1)';
-  }
-  function _hideHoverBubble() {
-    if (!hoverBubble) return;
-    hoverBubble.style.opacity = '0';
-    hoverBubble.style.transform = 'scale(0.88)';
-  }
-  if (nav) {
-    buttons.forEach(b => {
-      b.addEventListener('mouseenter', () => _showHoverBubble(b));
-      b.addEventListener('mouseleave', _hideHoverBubble);
-    });
-    let _navRect = null;
-    window.addEventListener('resize', () => { _navRect = null; }, { passive: true });
-    nav.addEventListener('pointermove', e => {
-      if (!_navRect) _navRect = nav.getBoundingClientRect();
-      nav.style.setProperty('--nav-mx', (e.clientX - _navRect.left) + 'px');
-      nav.style.setProperty('--nav-glow', '1');
-    }, { passive: true });
-    nav.addEventListener('pointerleave', () => {
-      nav.style.setProperty('--nav-glow', '0');
-      _hideHoverBubble();
-    });
-    nav.addEventListener('touchmove', e => {
-      if (!_navRect) _navRect = nav.getBoundingClientRect();
-      nav.style.setProperty('--nav-mx', (e.touches[0].clientX - _navRect.left) + 'px');
-      nav.style.setProperty('--nav-glow', '1');
-    }, { passive: true });
-    nav.addEventListener('touchend', () => {
-      nav.style.setProperty('--nav-glow', '0');
-    }, { passive: true });
-  }
-
-  // Shrink nav to icon-only when scrolling down (mobile/tablet only — sidebar is always expanded)
-  let _prevNavScrollY = window.scrollY;
-  window.addEventListener('scroll', () => {
-    if (_isVerticalNav()) return;
-    const y = window.scrollY;
-    if (nav) nav.classList.toggle('shrunk', y > _prevNavScrollY && y > 80);
-    _prevNavScrollY = y;
-  }, { passive: true });
 
   setupToolsTabs();
+}
+
+// The Search tab always lands on search, even with a card open behind it.
+function openSearch(query) {
+  document.getElementById('pagePredict')?.classList.remove('cv-open');
+  go('predict');
+  _prevPage = 'predict';   // a card opened from here goes back to these results
+  const inp = $('searchInput');
+  if (!inp) return;
+  inp.value = query || '';
+  if (query) { inp.dispatchEvent(new Event('input', { bubbles: true })); return; }
+  $('searchResults')?.classList.remove('open');
+  if ($('searchClear')) $('searchClear').style.display = 'none';
+  // Phones would raise the keyboard over the recent cards; a mouse has none.
+  if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) inp.focus();
 }
 
 // =============================================================
@@ -24079,8 +20625,7 @@ function _renderMappingPanel() {
   if (!_mapQ.length) {
     mount.innerHTML = `
       <div class="map-empty">
-        <p>No cards queued. Open any card and tap the <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg> icon to add it here.</p>
-        <p class="map-empty-hint">Add an EN card, then its JP counterpart. Set their languages below and click Link.</p>
+        <p>Nothing to match. If a card is paired with the wrong English or Japanese version, open it, go to Details and choose Match EN/JP.</p>
       </div>`;
     return;
   }
@@ -24187,22 +20732,17 @@ function _renderMappingPanel() {
 function setupToolsTabs() {
   const bar = document.querySelector('.tools-inner-tab-bar');
   if (!bar) return;
+  const panels = { account: 'toolsAccountPanel', quicksync: 'toolsQsPanel', sync: 'toolsSyncPanel', display: 'toolsDisplayPanel', mapping: 'toolsMappingPanel' };
   bar.addEventListener('click', e => {
     const btn = e.target.closest('[data-toolstab]');
     if (!btn) return;
     const tab = btn.dataset.toolstab;
     bar.querySelectorAll('[data-toolstab]').forEach(b => {
       b.classList.toggle('ptab-active', b === btn);
+      b.classList.toggle('is-on', b === btn);
       b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
     });
-    const syncPanel    = document.getElementById('toolsSyncPanel');
-    const accountPanel = document.getElementById('toolsAccountPanel');
-    const qsPanel      = document.getElementById('toolsQsPanel');
-    const mappingPanel = document.getElementById('toolsMappingPanel');
-    if (syncPanel)    syncPanel.style.display    = tab === 'sync'      ? '' : 'none';
-    if (accountPanel) accountPanel.style.display = tab === 'account'   ? '' : 'none';
-    if (qsPanel)      qsPanel.style.display      = tab === 'quicksync' ? '' : 'none';
-    if (mappingPanel) mappingPanel.style.display = tab === 'mapping'   ? '' : 'none';
+    for (const k in panels) { const el = document.getElementById(panels[k]); if (el) el.style.display = k === tab ? '' : 'none'; }
     if (tab === 'mapping') _renderMappingPanel();
   });
 }
@@ -24210,12 +20750,6 @@ function setupToolsTabs() {
 // =============================================================
 // Tools page — Duplicate / counterpart detection
 // =============================================================
-function _getDupeDismissed() {
-  try { return new Set(JSON.parse(localStorage.getItem(DUPE_DISMISS_KEY) || '[]')); } catch { return new Set(); }
-}
-function _saveDupeDismissed(set) {
-  try { localStorage.setItem(DUPE_DISMISS_KEY, JSON.stringify([...set])); } catch {}
-}
 
 
 // =============================================================
@@ -24244,8 +20778,8 @@ const UR_GRADING_COST_USD = 30;
 const UR_PAGE_SIZE = 30;
 
 let _urFmt = 'raw';
+let _urScanKey = '';
 let _urLang = 'all';
-let _urMaxGBP = 500;
 let _urLastResults = [];
 
 function setupUnderrated() {
@@ -24254,29 +20788,18 @@ function setupUnderrated() {
     fmtRow.addEventListener('click', (e) => {
       const btn = e.target.closest('.ur-fmt-btn');
       if (!btn) return;
-      fmtRow.querySelectorAll('.ur-fmt-btn').forEach(b => b.classList.toggle('active', b === btn));
+      fmtRow.querySelectorAll('.ur-fmt-btn').forEach(b => b.classList.toggle('is-on', b === btn));
       _urFmt = btn.dataset.fmt;
       urRunScan();
     });
   }
   document.querySelectorAll('.ur-lang-btn').forEach(b => {
     b.addEventListener('click', () => {
-      document.querySelectorAll('.ur-lang-btn').forEach(x => x.classList.toggle('active', x === b));
+      document.querySelectorAll('.ur-lang-btn').forEach(x => x.classList.toggle('is-on', x === b));
       _urLang = b.dataset.lang;
       urRunScan();
     });
   });
-  const maxInput = document.getElementById('urMaxPrice');
-  const maxVal = document.getElementById('urMaxPriceVal');
-  if (maxInput) {
-    maxInput.addEventListener('input', () => {
-      _urMaxGBP = parseInt(maxInput.value, 10) || 500;
-      if (maxVal) maxVal.textContent = '£' + _urMaxGBP.toLocaleString('en-GB');
-    });
-    maxInput.addEventListener('change', () => urRunScan());
-  }
-  const runBtn = document.getElementById('urRunBtn');
-  if (runBtn) runBtn.addEventListener('click', () => urRunScan());
 }
 
 // USD→GBP for the max-price filter. We use the live fxRate when available.
@@ -24296,23 +20819,13 @@ function _urFmtToGrades(fmt) {
 function urRunScan() {
   const list = document.getElementById('urList');
   const status = document.getElementById('urStatus');
-  const summary = document.getElementById('urSummary');
-  const runBtn = document.getElementById('urRunBtn');
   if (!list || !cardData || !cardData.cards) return;
-  if (runBtn) { runBtn.disabled = true; runBtn.textContent = 'Scanning…'; }
-  status.innerHTML = `Scanning <strong>${cardData.cards.length.toLocaleString()}</strong> cards for underrated ${_urFmt === 'raw' ? 'raw' : _urFmt === 'low' ? 'PSA 1-5' : 'PSA ' + _urFmt} opportunities…`;
+  if (status) status.textContent = 'Scanning the catalogue…';
   list.innerHTML = '';
-  summary.style.display = 'none';
-
   // Defer one frame so the status repaints before we churn through 26k cards.
   requestAnimationFrame(() => {
-    const results = (_urFmt === 'raw') ? urScanRaw() : urScanGrade(_urFmt);
-    _urLastResults = results;
-    urRender(results);
-    if (runBtn) {
-      runBtn.disabled = false;
-      runBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg> Run scan`;
-    }
+    _urLastResults = (_urFmt === 'raw') ? urScanRaw() : urScanGrade(_urFmt);
+    urRender(_urLastResults);
   });
 }
 
@@ -24332,7 +20845,7 @@ function urScanRaw() {
     if (_urLang !== 'all' && (c.lang || 'EN') !== _urLang) continue;
     const market = c.p;
     if (!market || market < 5) continue; // skip bulk
-    if (_urGbpFromUsd(market) > _urMaxGBP) continue;
+    if (_urGbpFromUsd(market) > getMaxBudgetGBP()) continue;
 
     let pullCost = 7.65;
     if (setsData && setsData[c.sc]) {
@@ -24436,7 +20949,7 @@ function urScanGrade(fmt) {
       const todayUsd = estimateGradePrice(c, g, psa10);
       if (todayUsd < 4) continue;
       const effectiveUsd = todayUsd + UR_GRADING_COST_USD; // honest cost-of-acquisition
-      if (_urGbpFromUsd(effectiveUsd) > _urMaxGBP) continue;
+      if (_urGbpFromUsd(effectiveUsd) > getMaxBudgetGBP()) continue;
 
       const yr5Usd = projectGradePrice(c, g, todayUsd, 5);
       if (!yr5Usd || yr5Usd <= effectiveUsd) continue;
@@ -24532,87 +21045,21 @@ function urReasonsGrade(c, ctx) {
 function urRender(results) {
   const list = document.getElementById('urList');
   const status = document.getElementById('urStatus');
-  const summary = document.getElementById('urSummary');
   if (!list) return;
-
   const fmtLabel = _urFmt === 'raw' ? 'raw' : _urFmt === 'low' ? 'PSA 1-5' : 'PSA ' + _urFmt;
-
-  if (!results.length) {
-    list.innerHTML = '';
-    list.appendChild(Object.assign(document.createElement('div'), {
-      className: 'ur-empty',
-      innerHTML: `No underrated <strong>${fmtLabel}</strong> picks found at your filters. ${_urFmt !== 'raw' ? 'PSA grades need a PSA 10 anchor — try running Price Sync first, or lower the language filter.' : 'Try raising the max-entry slider or switching language filter.'}`,
-    }));
-    status.innerHTML = `Scan complete · <strong>0 matches</strong>. Try a different format or relax filters.`;
-    summary.style.display = 'none';
-    return;
-  }
-
-  // Summary block (top of the list)
-  const avgUpside = results.reduce((s, p) => s + p.upsidePct, 0) / results.length;
-  const top = results[0];
-  const totalUpsideGbp = results.slice(0, 10).reduce((s, p) => s + _urGbpFromUsd(p.fairUsd - p.effectiveUsd), 0);
-  summary.style.display = '';
-  summary.innerHTML = `
-    <div class="ur-summary-stat"><span class="ur-summary-num">${results.length}</span><span class="ur-summary-lbl">Underrated · ${fmtLabel}</span></div>
-    <div class="ur-summary-stat"><span class="ur-summary-num">+${avgUpside.toFixed(0)}%</span><span class="ur-summary-lbl">Avg upside</span></div>
-    <div class="ur-summary-stat"><span class="ur-summary-num">+${top.upsidePct.toFixed(0)}%</span><span class="ur-summary-lbl">Best pick</span></div>
-    <div class="ur-summary-stat"><span class="ur-summary-num">£${totalUpsideGbp.toFixed(0)}</span><span class="ur-summary-lbl">Top-10 modelled upside</span></div>
-  `;
-
-  status.innerHTML = `Found <strong>${results.length}</strong> underrated ${fmtLabel} cards · ranked by composite signal (discount × character × age × ROI).`;
-
-  list.innerHTML = results.map((p, i) => {
-    const c = p.card;
-    const isJP = (c.lang || 'EN') === 'JP';
-    const rankCls = i === 0 ? 'gold' : i === 1 ? 'silver' : i === 2 ? 'bronze' : '';
-    const upsideCls = p.upsidePct >= 100 ? 'lg' : '';
-    const langPill = isJP
-      ? '<span class="ur-lang-pill jp">JP</span>'
-      : '<span class="ur-lang-pill">EN</span>';
-    const fairBlock = _urFmt === 'raw'
-      ? `<div class="ur-fair">Fair: ${fmtGBP(p.fairUsd)}</div>`
-      : `<div class="ur-fair">1yr: ${fmtGBP(p.fairUsd)} · 5yr: ${fmtGBP(p.yr5Usd)}</div>`;
-    const marketBlock = _urFmt === 'raw'
-      ? `<div class="ur-market">Now: <strong>${fmtGBP(p.marketUsd)}</strong></div>`
-      : `<div class="ur-market">${p.format}: <strong>${fmtGBP(p.marketUsd)}</strong></div>`;
-    return `
-      <div class="ur-row" data-id="${esc(c.i)}">
-        <div class="ur-rank ${rankCls}">${i + 1}</div>
-        <img class="ur-img" src="${getCardImg(c)}" alt="" loading="lazy" decoding="async" onerror="this.style.opacity=0">
-        <div class="ur-info">
-          <div class="ur-name">${esc(c.n)} ${langPill}</div>
-          <div class="ur-meta">${esc(c.s || '—')} · ${esc((RARITY_RATES[cardRarityCode(c)] || RARITY_RATES['']).label || 'Rare')}</div>
-          <div class="ur-reasons">${p.reasons}</div>
-        </div>
-        <div class="ur-values">
-          ${marketBlock}
-          ${fairBlock}
-          <div class="ur-upside ${upsideCls}">↑ ${p.upsidePct.toFixed(0)}%</div>
-        </div>
-        <div class="ur-score" title="Composite Underrated Score">
-          <span class="ur-score-val">${p.score.toFixed(1)}</span>
-          <span class="ur-score-lbl">Score</span>
-        </div>
-      </div>
-    `;
-  }).join('');
-
-  list.querySelectorAll('.ur-row').forEach(el => {
-    el.addEventListener('click', () => {
-      const id = el.dataset.id;
-      if (!id) return;
-      // Switch to Predict tab and select the card.
-      const predictBtn = document.querySelector('.page-nav-btn[data-page="predict"]');
-      if (predictBtn) predictBtn.click();
-      setTimeout(() => {
-        try {
-          selectCard(id);
-          document.getElementById('selectedCardSection')?.scrollIntoView({ behavior: 'instant', block: 'start' });
-        } catch (e) {}
-      }, 80);
+  if (status) status.textContent = results.length
+    ? (_urFmt === 'raw' ? 'Priced below what the model says they are worth.' : 'Priced below where the model puts them in a year.')
+    : `No underrated ${fmtLabel} cards at this price.${_urFmt === 'raw' ? '' : ' Graded prices need a PSA 10 sale to work from.'}`;
+  list.innerHTML = _fitList(results.map(p => {
+    const grade = _urFmt === 'raw' ? 'raw' : (/\d+/.exec(p.format || '') || [])[0];
+    const est = _urFmt !== 'raw' && p.anchor && p.anchor.source === 'estimated';
+    return _finderRow(p.card, {
+      grade: grade === 'raw' ? 'raw' : grade ? 'psa' + grade : '',
+      why: est ? 'Estimate only' : `Worth ${fmtShort(usdToGbp(p.fairUsd))}`,
+      col: `+${p.upsidePct.toFixed(0)}%`, colCap: 'under value', cls: 'is-up',
+      gbp: usdToGbp(p.marketUsd), cap: _urFmt === 'raw' ? 'Raw' : p.format,
     });
-  });
+  }), 262);
 }
 
 
@@ -24938,7 +21385,7 @@ function renderHoldOverridePanel(card) {
   const _hasLiveRaw = _lp && selectedCard && card.i === selectedCard.i && _lp.pcUngraded > 0;
   const summaryNote = activeCount > 0
     ? `<span class="ho-active">${activeCount} active override${activeCount === 1 ? '' : 's'}</span>`
-    : `<span class="ho-hint">${_hasLiveRaw ? 'Using live price · override to correct eBay' : 'Override fair value with actual eBay prices'}</span>`;
+    : `<span class="ho-hint">${_hasLiveRaw ? 'Live price in use' : 'Use what eBay is really charging'}</span>`;
   // The panel is rebuilt on every redraw of the Hold Strategy, including a tap
   // on the variant rows. Deriving "open" from the override count each time
   // meant any card with overrides re-opened the panel on every such redraw, so
@@ -24953,7 +21400,7 @@ function renderHoldOverridePanel(card) {
   host.innerHTML = `
     <details class="ho-details"${_openNow ? ' open' : ''}>
       <summary class="ho-summary">
-        <span class="ho-label"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 4 5-5"/></svg> Market price override</span>
+        <span class="ho-label"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 4 5-5"/></svg> Correct a price</span>
         ${summaryNote}
         <svg class="ho-chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
       </summary>
@@ -25065,7 +21512,8 @@ function _saveCollapsedSet(set) {
 }
 function setupCollapsibleSections() {
   const collapsed = _getCollapsedSet();
-  const sections = document.querySelectorAll('section.card');
+  // The card page's own blocks are sized to fit; only the reference panels fold.
+  const sections = document.querySelectorAll('section.card:not([class*="cv-"])');
   sections.forEach((sec, idx) => {
     if (sec.dataset.collapsibleReady === '1') return;
     sec.dataset.collapsibleReady = '1';
@@ -25084,7 +21532,7 @@ function setupCollapsibleSections() {
 
     if (collapsed.has(key)) {
       sec.classList.add('is-collapsed');
-    } else if (sec.dataset.collapseMobile && window.innerWidth <= 600) {
+    } else if (sec.dataset.collapseMobile && (window.innerWidth <= 820 || sec.dataset.tabGroup === 'strategy')) {
       sec.classList.add('is-collapsed');
       const cur = _getCollapsedSet();
       cur.add(key);
@@ -25112,110 +21560,29 @@ function setupCollapsibleSections() {
   });
 }
 
+// The More sheet: every page and tool that is not one of the four daily tabs.
 function setupHeaderMenu() {
-  const btn        = document.getElementById('headerMenuBtn');
-  const sidebarBtn = document.getElementById('sidebarMyStuff');
-  const popup      = document.getElementById('hdrPopup');
-  const backdrop   = document.getElementById('hmpBackdrop');
-  if (!popup) return;
-
-  const close = () => {
-    popup.classList.remove('hmp-open', 'hmp-sidebar');
-    backdrop?.classList.remove('hmp-open');
-    popup.setAttribute('aria-hidden', 'true');
-    btn?.setAttribute('aria-expanded', 'false');
-    sidebarBtn?.setAttribute('aria-expanded', 'false');
+  const btn = document.getElementById('navMore');
+  const popup = document.getElementById('hdrPopup');
+  const backdrop = document.getElementById('hmpBackdrop');
+  if (!popup || !btn) return;
+  const set = open => {
+    popup.classList.toggle('hmp-open', open);
+    backdrop?.classList.toggle('hmp-open', open);
+    popup.setAttribute('aria-hidden', open ? 'false' : 'true');
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      const n = compareSlots.filter(Boolean).length, badge = $('hmpCompareBadge');
+      if (badge) { badge.textContent = String(n); badge.style.display = n ? 'inline-flex' : 'none'; }
+    }
   };
-
-  if (btn) {
-    btn.addEventListener('click', e => {
-      e.stopPropagation();
-      const open = popup.classList.toggle('hmp-open');
-      popup.classList.remove('hmp-sidebar');
-      backdrop?.classList.remove('hmp-open');
-      popup.setAttribute('aria-hidden', open ? 'false' : 'true');
-      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    });
-  }
-
-  if (sidebarBtn) {
-    sidebarBtn.addEventListener('click', e => {
-      e.stopPropagation();
-      const open = popup.classList.toggle('hmp-open');
-      if (open) {
-        popup.classList.add('hmp-sidebar');
-        backdrop?.classList.add('hmp-open');
-      } else {
-        popup.classList.remove('hmp-sidebar');
-        backdrop?.classList.remove('hmp-open');
-      }
-      popup.setAttribute('aria-hidden', open ? 'false' : 'true');
-      sidebarBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-      btn?.setAttribute('aria-expanded', 'false');
-    });
-  }
-
-  // Click backdrop or outside to close
-  backdrop?.addEventListener('click', close);
-  document.addEventListener('click', e => {
-    if (popup.classList.contains('hmp-open') && !popup.contains(e.target) && e.target !== btn && e.target !== sidebarBtn) close();
-  });
-
-  // Overlay action items
-  document.getElementById('hmpWishlist')?.addEventListener('click',   () => { close(); document.getElementById('wishlistToggle')?.click(); });
-  document.getElementById('hmpAlerts')?.addEventListener('click',     () => { close(); document.getElementById('alertsToggle')?.click(); });
-  document.getElementById('hmpCompare')?.addEventListener('click',    () => { close(); document.getElementById('compareToggle')?.click(); });
-  document.getElementById('hmpLookup')?.addEventListener('click',     () => { close(); document.getElementById('quickLookupToggle')?.click(); });
-
-  // Page navigation items
-  popup.querySelectorAll('[data-hmp-page]').forEach(item => {
-    item.addEventListener('click', () => { close(); go(item.dataset.hmpPage); });
-  });
-}
-
-// Sync popup badge counts from the hidden header buttons to the popup labels.
-// Called by a MutationObserver so it runs automatically whenever any count changes.
-function _syncHmpBadges() {
-  const pairs = [
-    ['wishlistCount',  'hmpWishlistBadge'],
-    ['alertsCount',    'hmpAlertsBadge'],
-    ['compareCount',   'hmpCompareBadge'],
-  ];
-  for (const [srcId, dstId] of pairs) {
-    const src = document.getElementById(srcId);
-    const dst = document.getElementById(dstId);
-    if (!src || !dst) continue;
-    const n = parseInt(src.textContent) || 0;
-    dst.textContent = n;
-    dst.style.display = n > 0 ? 'inline-flex' : 'none';
-  }
-  // Show/hide notification dot on hamburger when any count > 0
-  const total = pairs.reduce((s, [id]) => s + (parseInt(document.getElementById(id)?.textContent) || 0), 0);
-  const menuBtn = document.getElementById('headerMenuBtn');
-  if (menuBtn) menuBtn.classList.toggle('has-badge', total > 0);
-}
-
-(function _initHmpBadgeObserver() {
-  const ids = ['portfolioCount','wishlistCount','binderCount','alertsCount','compareCount'];
-  const obs = new MutationObserver(_syncHmpBadges);
-  // Observe only the badge count elements themselves — not the whole body.
-  // A broad subtree+characterData observer fires on every DOM text change
-  // during init() and locks the main thread.
-  ids.forEach(id => {
-    const el = document.getElementById(id);
-    if (el) obs.observe(el, { childList: true, characterData: true, subtree: true });
-  });
-})();
-
-function setupCardLinksToggle() {
-  const toggle = document.getElementById('cardLinksToggle');
-  const links = document.querySelector('.card-links');
-  if (!toggle || !links) return;
-  toggle.addEventListener('click', () => {
-    const open = links.classList.toggle('links-open');
-    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-    toggle.querySelector('.clt-chev').style.transform = open ? 'rotate(180deg)' : '';
-  });
+  btn.addEventListener('click', e => { e.stopPropagation(); set(!popup.classList.contains('hmp-open')); });
+  backdrop?.addEventListener('click', () => set(false));
+  document.addEventListener('click', e => { if (popup.classList.contains('hmp-open') && !popup.contains(e.target)) set(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && popup.classList.contains('hmp-open')) { set(false); btn.focus(); } });
+  document.getElementById('hmpCompare')?.addEventListener('click', () => { set(false); $('compareToggle')?.click(); });
+  document.getElementById('hmpLookup')?.addEventListener('click', () => { set(false); $('quickLookupToggle')?.click(); });
+  popup.querySelectorAll('[data-hmp-page]').forEach(item => item.addEventListener('click', () => { set(false); go(item.dataset.hmpPage); }));
 }
 
 function setupCardEditToggle() {
@@ -25489,9 +21856,8 @@ function syncApplyPayload(payload, mode) {
   }
   // Refresh module-level state so the UI sees the new data without a full reload.
   try {
-    if (typeof wishlist !== 'undefined') wishlist = JSON.parse(localStorage.getItem('pkm-wishlist') || '[]');
     if (typeof compareSlots !== 'undefined') compareSlots = JSON.parse(localStorage.getItem('pkm-compare') || '[null, null]');
-    if (typeof watchlist !== 'undefined') watchlist = JSON.parse(localStorage.getItem('pkm-watchlist-v1') || '[]');
+    reloadWatchlist();
     // Reset seen set and price cache so next read re-fetches from D1
     _priceSeen = null;
     _priceCache = {};
@@ -25508,9 +21874,6 @@ function syncApplyPayload(payload, mode) {
   // Trigger re-render of any visible panels.
   try { typeof renderWishlist        === 'function' && renderWishlist();        } catch {}
   try { typeof renderCompare         === 'function' && renderCompare();         } catch {}
-  try { typeof renderWatchlist    === 'function' && renderWatchlist();    } catch {}
-  try { typeof renderAlerts       === 'function' && renderAlerts();       } catch {}
-  try { typeof renderHomeDashboard === 'function' && renderHomeDashboard(); } catch {}
   try { typeof window._applyBudgetUI === 'function' && window._applyBudgetUI(); } catch {}
   return { applied: applied.length, keys: applied };
 }
@@ -26746,21 +23109,25 @@ if (document.readyState === 'loading') {
   syncBindOnce();
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// BUDGETER — Aug–Dec 2026 monthly Pokémon spend tracker
-// ═══════════════════════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════════════════════
+// BUDGET — what has been spent each month, and what the rest would buy
+// ══════════════════════════════════════════════════════════════════════════════
 
 const BUDGETER_KEY = 'pkm-budgeter-v1';
-const BUDGET_MONTHS = [
-  { key: '2026-08', label: 'August',    short: 'Aug' },
-  { key: '2026-09', label: 'September', short: 'Sep' },
-  { key: '2026-10', label: 'October',   short: 'Oct' },
-  { key: '2026-11', label: 'November',  short: 'Nov' },
-  { key: '2026-12', label: 'December',  short: 'Dec' },
-];
+const BUDGET_FIRST = 2026;               // tracking began in August 2026
+const _bdgNow = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+
+// One budget per calendar year, so an underspend cannot roll forward for ever.
+function budgetMonths(year = Math.max(BUDGET_FIRST, new Date().getFullYear())) {
+  const out = [];
+  for (let m = year === BUDGET_FIRST ? 8 : 1; m <= 12; m++) {
+    out.push({ key: `${year}-${String(m).padStart(2, '0')}`, label: new Date(year, m - 1, 1).toLocaleDateString('en-GB', { month: 'long' }) });
+  }
+  return out;
+}
 
 function _loadBudget() {
-  try { const r = localStorage.getItem(BUDGETER_KEY); if (r) return JSON.parse(r); } catch(e) {}
+  try { const r = localStorage.getItem(BUDGETER_KEY); if (r) { const d = JSON.parse(r); d.months = d.months || {}; return d; } } catch(e) {}
   return { target: 250, months: {} };
 }
 function _saveBudget(data) {
@@ -26769,25 +23136,20 @@ function _saveBudget(data) {
 function _budgetMonth(data, key) {
   return data.months[key] || { packs: 0, singles: 0, sold: 0 };
 }
-function _gbp(n) {
-  return '£' + (n || 0).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
-}
+const _bdgNet = md => (md.packs || 0) + (md.singles || 0) - (md.sold || 0);
 
-// Returns { '2026-08': { target: N, rollover: N }, ... } — effective target per
-// month after rolling the previous month's balance forward. Surplus increases
-// next month's target; overspend decreases it (rollover < 0). The displayed
-// target is clamped at £0 — a deficit bigger than one month's budget keeps
-// carrying via the unclamped balance.
-function _computeEffectiveTargets(data) {
+// Effective target per month after rolling the previous month's balance
+// forward. Surplus raises next month's target; overspend lowers it. The
+// displayed target is clamped at £0 — a deficit bigger than one month's budget
+// keeps carrying via the unclamped balance.
+function _computeEffectiveTargets(data, months = budgetMonths()) {
   const base = data.target || 0;
   const result = {};
   let rollover = 0;
-  BUDGET_MONTHS.forEach(m => {
+  months.forEach(m => {
     const rawEff = base + rollover;
     result[m.key] = { target: Math.max(0, rawEff), rollover };
-    const md = _budgetMonth(data, m.key);
-    const net = (md.packs || 0) + (md.singles || 0) - (md.sold || 0);
-    const surplus = rawEff - net;
+    const surplus = rawEff - _bdgNet(_budgetMonth(data, m.key));
     // Deficits only carry when a target is actually set; with no budget
     // configured (base 0) only surplus from sales rolls, as before.
     rollover = base > 0 ? surplus : Math.max(0, surplus);
@@ -26795,351 +23157,148 @@ function _computeEffectiveTargets(data) {
   return result;
 }
 
-function _bdgRolloverText(rollover, effTarget) {
-  if (rollover > 0) return `↪ ${_gbp(rollover)} rolled over · effective target ${_gbp(effTarget)}`;
-  if (rollover < 0) return `↪ ${_gbp(-rollover)} overspend deducted · effective target ${_gbp(effTarget)}`;
-  return '';
+// This month's remaining allowance, or null when no target is set.
+function _getBudgetMonthRemaining() {
+  const data = _loadBudget();
+  if (!(data.target > 0)) return null;
+  const months = budgetMonths(), key = _bdgNow();
+  const month = months.find(m => m.key === key) || months[0];
+  const target = _computeEffectiveTargets(data, months)[month.key].target;
+  const spent = Math.max(0, _bdgNet(_budgetMonth(data, month.key)));
+  return { month, target, spent, remaining: Math.max(0, target - spent) };
 }
 
-function _budgetChartHTML(data) {
-  const effs = _computeEffectiveTargets(data);
-  const W = 500, H = 200;
-  const PL = 36, PR = 6, PT = 14, PB = 30;
-  const CW = W - PL - PR, CH = H - PT - PB;
-  const base = data.target || 250;
-
-  let maxVal = base;
-  BUDGET_MONTHS.forEach(m => {
-    const md = _budgetMonth(data, m.key);
-    maxVal = Math.max(maxVal, (md.packs||0)+(md.singles||0), effs[m.key].target);
-  });
-  const step = maxVal <= 500 ? 50 : maxVal <= 1500 ? 100 : 250;
-  maxVal = Math.max(Math.ceil(maxVal / step) * step, step);
-
-  const toY = v => PT + CH * (1 - v / maxVal);
-  const toH = v => Math.max(0, CH * v / maxVal);
-
-  const groupW = CW / 5;
-  const mainW  = Math.min(28, groupW * 0.4);
-  const soldW  = Math.min(12, groupW * 0.17);
-  const gap    = 3;
-
-  let svg = '';
-
-  // Gridlines
-  [0, 0.5, 1].forEach(f => {
-    const v = maxVal * f, y = toY(v);
-    svg += `<line x1="${PL}" y1="${y.toFixed(1)}" x2="${W-PR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.055)" stroke-width="1"/>`;
-    svg += `<text x="${(PL-5).toFixed(1)}" y="${(y+3.5).toFixed(1)}" text-anchor="end" font-size="9" fill="rgba(255,255,255,0.27)" font-family="monospace">£${v>=1000?(v/1000)+'k':v}</text>`;
-  });
-
-  // Base target dashed line
-  const ty = toY(base);
-  svg += `<line x1="${PL}" y1="${ty.toFixed(1)}" x2="${(W-PR).toFixed(1)}" y2="${ty.toFixed(1)}" stroke="rgba(255,255,255,0.20)" stroke-width="1" stroke-dasharray="4,3"/>`;
-
-  BUDGET_MONTHS.forEach((m, i) => {
-    const md     = _budgetMonth(data, m.key);
-    const packs   = md.packs   || 0;
-    const singles = md.singles || 0;
-    const sold    = md.sold    || 0;
-    const gross   = packs + singles;
-
-    const cx    = PL + i * groupW + groupW / 2;
-    const totalW = mainW + gap + soldW;
-    const mainX  = cx - totalW / 2;
-    const soldX  = mainX + mainW + gap;
-    const bot    = PT + CH;
-
-    const grossH   = toH(gross);
-    const singlesH = toH(singles);
-    const soldH    = toH(sold);
-
-    // Gross bar (packs = accent yellow as base)
-    if (grossH > 0) {
-      svg += `<rect x="${mainX.toFixed(1)}" y="${(bot-grossH).toFixed(1)}" width="${mainW}" height="${grossH.toFixed(1)}" fill="#e8b634" opacity="0.82" rx="3"/>`;
-      // Singles overlay (purple) at the top
-      if (singlesH > 0) {
-        svg += `<rect x="${mainX.toFixed(1)}" y="${(bot-grossH).toFixed(1)}" width="${mainW}" height="${singlesH.toFixed(1)}" fill="#8a6ee0" opacity="0.88" rx="3"/>`;
-        // Patch rounded bottom of singles rect so it sits flush on packs
-        if (grossH - singlesH > 3) {
-          svg += `<rect x="${mainX.toFixed(1)}" y="${(bot-grossH+singlesH-3).toFixed(1)}" width="${mainW}" height="3" fill="#8a6ee0" opacity="0.88"/>`;
-        }
-      }
-    } else {
-      svg += `<rect x="${mainX.toFixed(1)}" y="${(bot-1).toFixed(1)}" width="${mainW}" height="1" fill="rgba(255,255,255,0.07)"/>`;
-    }
-
-    // Sold bar (green)
-    if (soldH > 0) {
-      svg += `<rect x="${soldX.toFixed(1)}" y="${(bot-soldH).toFixed(1)}" width="${soldW}" height="${soldH.toFixed(1)}" fill="#4caf8c" opacity="0.85" rx="3"/>`;
-    } else {
-      svg += `<rect x="${soldX.toFixed(1)}" y="${(bot-1).toFixed(1)}" width="${soldW}" height="1" fill="rgba(255,255,255,0.06)"/>`;
-    }
-
-    // Month label
-    svg += `<text x="${cx.toFixed(1)}" y="${(H-7).toFixed(1)}" text-anchor="middle" font-size="10" fill="rgba(255,255,255,0.40)" font-family="system-ui,sans-serif">${m.short}</text>`;
-  });
-
-  return `<div class="bdg-chart-wrap card">
-    <div class="bdg-chart-legend">
-      <span class="bdg-legend-item"><span class="bdg-legend-dot" style="background:#e8b634"></span>Packs</span>
-      <span class="bdg-legend-item"><span class="bdg-legend-dot" style="background:#8a6ee0"></span>Singles</span>
-      <span class="bdg-legend-item"><span class="bdg-legend-dot" style="background:#4caf8c"></span>Sold</span>
-      <span class="bdg-legend-item"><span class="bdg-legend-dash"></span>Monthly target</span>
-    </div>
-    <svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto">${svg}</svg>
-  </div>`;
-}
-
-function _budgetMonthNetHTML(md, target, budgetOn) {
-  const gross = (md.packs || 0) + (md.singles || 0);
-  const net   = gross - (md.sold || 0);
-  if (!gross && !md.sold) return '<span class="bdg-net-empty">No entries yet</span>';
-  const under = budgetOn ? net <= target : true;
-  const diff  = budgetOn ? target - net : null;
-  return `
-    <div class="bdg-net-breakdown">
-      ${_gbp(md.packs)} packs
-      <span class="bdg-sep">+</span>
-      ${_gbp(md.singles)} singles
-      <span class="bdg-sep">−</span>
-      <span class="bdg-sold">${_gbp(md.sold || 0)} sold</span>
-      <span class="bdg-sep">=</span>
-      <strong class="${under ? 'bdg-under' : 'bdg-over'}">${_gbp(net)} net</strong>
-    </div>
-    ${diff !== null ? `<span class="bdg-diff ${diff >= 0 ? 'bdg-diff-ok' : 'bdg-diff-over'}">${diff >= 0 ? _gbp(diff) + ' under budget' : _gbp(-diff) + ' over budget'}</span>` : ''}
-  `;
-}
-
-function _budgetMonthPct(net, effTarget) {
-  if (effTarget > 0) return Math.min(100, (net / effTarget) * 100);
-  return net > 0 ? 100 : 0; // £0 effective target: any spend maxes the bar
-}
-
-function _budgetMonthHTML(data, m, effInfo) {
-  const { target: effTarget, rollover } = effInfo || { target: data.target || 0, rollover: 0 };
-  const budgetOn = (data.target || 0) > 0;
-  const md      = _budgetMonth(data, m.key);
-  const gross   = (md.packs || 0) + (md.singles || 0);
-  const net     = gross - (md.sold || 0);
-  const under   = !budgetOn || net <= effTarget;
-  const pct     = _budgetMonthPct(net, effTarget);
-  const fillCls = pct >= 100 ? 'bdg-fill-over' : pct >= 80 ? 'bdg-fill-warn' : 'bdg-fill-ok';
-  const hasData = gross > 0 || md.sold > 0;
-
-  return `
-    <div class="bdg-month card" data-month-card="${m.key}">
-      <div class="bdg-month-hd">
-        <span class="bdg-month-name">${m.label}</span>
-        ${hasData ? `<span class="bdg-status ${under ? 'bdg-status-ok' : 'bdg-status-over'}">${under ? '✓ Under' : '✗ Over'}</span>` : '<span class="bdg-status bdg-status-none">—</span>'}
-      </div>
-      <div class="bdg-rollover-info${rollover < 0 ? ' bdg-rollover-neg' : ''}" data-rollover-row="${m.key}"${rollover !== 0 ? '' : ' style="display:none"'}>${_bdgRolloverText(rollover, effTarget)}</div>
-
-      ${budgetOn ? `
-      <div class="bdg-progress-wrap">
-        <div class="bdg-progress-track">
-          <div class="bdg-progress-fill ${fillCls}" style="width:${pct}%"></div>
-        </div>
-        <span class="bdg-progress-lbl">${_gbp(net)} / ${_gbp(effTarget)}</span>
-      </div>` : ''}
-
-      <div class="bdg-fields">
-        <div class="bdg-field">
-          <label class="bdg-field-lbl">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="1" y="3" width="22" height="18" rx="2.5"/><path d="M1 9h22"/></svg>
-            Ripped Packs
-          </label>
-          <div class="bdg-amount">
-            <span class="bdg-cur">£</span>
-            <input type="number" class="bdg-inp" data-month="${m.key}" data-field="packs"
-              value="${md.packs || ''}" placeholder="0" min="0" inputmode="decimal">
-          </div>
-        </div>
-        <div class="bdg-field">
-          <label class="bdg-field-lbl">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
-            Bought Singles
-          </label>
-          <div class="bdg-amount">
-            <span class="bdg-cur">£</span>
-            <input type="number" class="bdg-inp" data-month="${m.key}" data-field="singles"
-              value="${md.singles || ''}" placeholder="0" min="0" inputmode="decimal">
-          </div>
-        </div>
-        <div class="bdg-field bdg-field-sold">
-          <label class="bdg-field-lbl bdg-lbl-sold">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
-            Sold
-          </label>
-          <div class="bdg-amount">
-            <span class="bdg-cur bdg-cur-sold">−£</span>
-            <input type="number" class="bdg-inp bdg-inp-sold" data-month="${m.key}" data-field="sold"
-              value="${md.sold || ''}" placeholder="0" min="0" inputmode="decimal">
-          </div>
-        </div>
-      </div>
-
-      <div class="bdg-net-row" data-net-row="${m.key}">
-        ${_budgetMonthNetHTML(md, effTarget, budgetOn)}
-      </div>
-    </div>
-  `;
-}
-
-function _budgetAnalyticsHTML(data) {
-  let totalPacks = 0, totalSingles = 0, totalSold = 0;
-  BUDGET_MONTHS.forEach(m => {
-    const md = _budgetMonth(data, m.key);
-    totalPacks   += md.packs   || 0;
-    totalSingles += md.singles || 0;
-    totalSold    += md.sold    || 0;
-  });
-  const gross       = totalPacks + totalSingles;
-  const net         = gross - totalSold;
-  const target      = data.target || 0;
-  const totalTarget = target * BUDGET_MONTHS.length;
-  const remaining   = totalTarget - net;
-  const effs = _computeEffectiveTargets(data);
-  const budgetOn = target > 0;
-  const monthsOver  = BUDGET_MONTHS.filter(m => {
-    const md = _budgetMonth(data, m.key);
-    const mn = (md.packs || 0) + (md.singles || 0) - (md.sold || 0);
-    return budgetOn && mn > effs[m.key].target;
-  }).length;
-
-  return `
-    <div class="bdg-analytics">
-      <div class="bdg-stat">
-        <div class="bdg-stat-val">${_gbp(gross)}</div>
-        <div class="bdg-stat-lbl">Gross spend</div>
-      </div>
-      <div class="bdg-stat">
-        <div class="bdg-stat-val bdg-green">−${_gbp(totalSold)}</div>
-        <div class="bdg-stat-lbl">Sold</div>
-      </div>
-      <div class="bdg-stat">
-        <div class="bdg-stat-val ${net > totalTarget ? 'bdg-red' : ''}">${_gbp(net)}</div>
-        <div class="bdg-stat-lbl">Net spend</div>
-      </div>
-      <div class="bdg-stat">
-        <div class="bdg-stat-val ${remaining >= 0 ? 'bdg-green' : 'bdg-red'}">${remaining >= 0 ? _gbp(remaining) : '−'+_gbp(-remaining)}</div>
-        <div class="bdg-stat-lbl">${remaining >= 0 ? 'Remaining' : 'Over target'}</div>
-      </div>
-    </div>
-    ${monthsOver > 0 ? `<p class="bdg-months-over">${monthsOver} month${monthsOver > 1 ? 's' : ''} over budget</p>` : ''}
-  `;
-}
-
-let _bdgData = null;
+let _bdgData = null, _bdgYear = null, _bdgAll = false;
+const _gbp0 = n => (n < 0 ? '−' : '') + '£' + Math.round(Math.abs(n || 0)).toLocaleString('en-GB');
 
 function renderBudgetPage() {
   const el = document.getElementById('pageBudget');
   if (!el) return;
-
+  const act = document.activeElement;
+  if (act && el.contains(act) && act.tagName === 'INPUT') { _bdgPaint(); return; }   // never take a field away mid-edit
   _bdgData = _loadBudget();
-
+  const nowKey = _bdgNow(), thisYear = +budgetMonths()[0].key.slice(0, 4);
+  if (!_bdgYear) _bdgYear = thisYear;
+  const all = budgetMonths(_bdgYear);
+  const past = all.filter(m => m.key <= nowKey);
+  const rows = [...(past.length ? past : all)].reverse();
+  const cap = _isOpenWidth() && window.innerHeight >= 700 ? 6 : 3, shown = _bdgAll ? rows : rows.slice(0, cap);
+  const years = []; for (let y = BUDGET_FIRST; y <= thisYear; y++) years.push(y);
+  const cell = (m, f, lab) => `<td><input type="number" class="bdg-inp" data-month="${m.key}" data-field="${f}" value="${_budgetMonth(_bdgData, m.key)[f] || ''}" placeholder="0" min="0" step="1" inputmode="decimal" aria-label="${lab}, ${m.label}"></td>`;
   el.innerHTML = `
-    <div class="app bdg-page">
-      <div class="bdg-page-hd">
-        <div class="bdg-page-title">2026 Pokémon Budget</div>
-        <div class="bdg-page-sub">August – December · Strategic spend tracker</div>
-      </div>
+    <header class="pg-head"><h1 class="pg-title">Budget</h1>
+      <label class="pg-btn bdg-target">£<input type="number" id="bdgTargetInput" value="${_bdgData.target || ''}" placeholder="0" min="0" step="10" inputmode="decimal" aria-label="Monthly target">a month</label></header>
+    <div class="bdg-now" id="bdgNow"></div>
+    ${years.length > 1 ? `<div class="chips bdg-years">${years.map(y => `<button type="button" class="chip${y === _bdgYear ? ' is-on' : ''}" data-bdg-year="${y}">${y}</button>`).join('')}</div>` : ''}
+    <table class="ladder bdg-table"><thead><tr><th>Month${rows.length > cap ? ` <button type="button" class="wl-link" id="bdgAllBtn">${_bdgAll ? 'Fewer' : `All ${rows.length}`}</button>` : ''}</th><th>Packs</th><th>Singles</th><th>Sold</th><th class="if-open">Net</th><th>Left</th></tr></thead>
+      <tbody>${shown.map(m => `<tr class="${m.key === nowKey ? 'is-sel' : ''}"><td><span class="ladder-g">${m.label}</span></td>${cell(m, 'packs', 'Packs')}${cell(m, 'singles', 'Singles')}${cell(m, 'sold', 'Sold')}<td class="if-open" data-net="${m.key}"></td><td data-left="${m.key}"></td></tr>`).join('')}</tbody>
+      <tfoot><tr id="bdgTotal"></tr></tfoot></table>
+    <p class="list-note if-open">What is left, or overspent, carries into the next month.</p>
+    <div class="cv-hd bdg-hd"><h2 id="bdgBuysTitle">What it would buy</h2><button type="button" class="wl-link" id="bdgRankBtn">Rank with AI</button></div>
+    <div class="fit-list" id="bdgBuys"></div>`;
+  _bdgPaint();
+  _bdgBuys();
+}
 
-      <div class="bdg-target-card card">
-        <div class="bdg-target-label">Monthly target</div>
-        <div class="bdg-target-row">
-          <span class="bdg-target-cur">£</span>
-          <input type="number" id="bdgTargetInput" class="bdg-target-inp"
-            value="${_bdgData.target || ''}" placeholder="250" min="0" step="10" inputmode="decimal">
-          <span class="bdg-target-hint">per month</span>
-        </div>
-        <div class="bdg-target-total">Total target: ${_gbp((_bdgData.target || 0) * 5)} across Aug–Dec</div>
-      </div>
-
-      <div id="bdgChartContainer">${_budgetChartHTML(_bdgData)}</div>
-
-      <div id="bdgAnalyticsWrap">${_budgetAnalyticsHTML(_bdgData)}</div>
-
-      <div class="bdg-months-list" id="bdgMonthsList">
-        ${(() => { const e = _computeEffectiveTargets(_bdgData); return BUDGET_MONTHS.map(m => _budgetMonthHTML(_bdgData, m, e[m.key])).join(''); })()}
-      </div>
-    </div>
-  `;
-
-  // Wire target input
-  el.querySelector('#bdgTargetInput')?.addEventListener('input', function() {
-    _bdgData.target = parseFloat(this.value) || 0;
-    _saveBudget(_bdgData);
-    el.querySelector('.bdg-target-total').textContent =
-      'Total target: ' + _gbp((_bdgData.target || 0) * 5) + ' across Aug–Dec';
-    _bdgRefreshAll(el);
+// Everything worked out from the inputs, repainted without touching the inputs.
+function _bdgPaint() {
+  const el = document.getElementById('pageBudget');
+  if (!el || !_bdgData) return;
+  const months = budgetMonths(_bdgYear), effs = _computeEffectiveTargets(_bdgData, months), on = (_bdgData.target || 0) > 0;
+  const sum = { packs: 0, singles: 0, sold: 0 };
+  months.forEach(m => {
+    const md = _budgetMonth(_bdgData, m.key), net = _bdgNet(md);
+    for (const f in sum) sum[f] += md[f] || 0;
+    const n = el.querySelector(`[data-net="${m.key}"]`), l = el.querySelector(`[data-left="${m.key}"]`);
+    if (n) n.textContent = _gbp0(net);
+    if (l) { const left = effs[m.key].target - net; l.textContent = on ? _gbp0(left) : '—'; l.className = on ? (left < 0 ? 'is-down' : 'is-up') : ''; }
   });
+  const net = sum.packs + sum.singles - sum.sold;
+  el.querySelector('#bdgTotal').innerHTML = `<td>${_bdgYear}</td><td>${_gbp0(sum.packs)}</td><td>${_gbp0(sum.singles)}</td><td>${_gbp0(sum.sold)}</td><td class="if-open">${_gbp0(net)}</td><td></td>`;
+  const now = _getBudgetMonthRemaining();
+  const md = now ? _budgetMonth(_bdgData, now.month.key) : null, over = now ? _bdgNet(md) - now.target : 0;
+  el.querySelector('#bdgNow').innerHTML = now
+    ? `<div class="bdg-line"><b class="${over > 0 ? 'is-down' : ''}">${over > 0 ? _gbp0(over) + ' over' : _gbp0(now.remaining) + ' left'}</b><span>in ${now.month.label}, ${_gbp0(now.spent)} spent of ${_gbp0(now.target)}</span></div>
+       <div class="bdg-bar" aria-hidden="true"><i class="${over > 0 ? 'is-over' : ''}" style="width:${now.target > 0 ? Math.min(100, now.spent / now.target * 100) : now.spent > 0 ? 100 : 0}%"></i></div>`
+    : '<div class="bdg-line"><span>Set a monthly target to see what is left to spend.</span></div>';
+}
 
-  // Wire month field inputs (event delegation on the list)
-  el.querySelector('#bdgMonthsList')?.addEventListener('input', function(e) {
-    const inp = e.target.closest('.bdg-inp');
-    if (!inp) return;
-    const { month, field } = inp.dataset;
-    if (!month || !field) return;
-    if (!_bdgData.months[month]) _bdgData.months[month] = { packs: 0, singles: 0, sold: 0 };
-    _bdgData.months[month][field] = parseFloat(inp.value) || 0;
+// The watchlist, fitted to the money left: cards at their price first, then the
+// AI's order when it has been asked for one. Priced at the grade being watched.
+let _aiaRanking = null;          // [{ id, buy_now, stars, reason }], highest priority first
+let _aiaRankingLoading = false;
+let _aiaRankingError = null;
+function _bdgBuys() {
+  const host = document.getElementById('bdgBuys'), btn = document.getElementById('bdgRankBtn');
+  if (!host) return;
+  const now = _getBudgetMonthRemaining(), money = now ? now.remaining : null, held = _aiaHoldsGet();
+  const cards = readWatchlist().filter(r => r.price > 0);
+  const rk = new Map((_aiaRanking || []).map((r, i) => [r.id, { ...r, n: i }]));
+  const st = { buy: 0, near: 1, watch: 2 };
+  cards.sort((a, b) => (rk.size ? (rk.get(a.card.i)?.n ?? 999) - (rk.get(b.card.i)?.n ?? 999) : 0) || st[a.state] - st[b.state] || (a.gap ?? 99) - (b.gap ?? 99));
+  let spend = 0;
+  const fits = [], rest = [];
+  cards.forEach(r => {
+    if (!held[r.card.i] && money != null && spend + r.price <= money) { spend += r.price; fits.push(r); } else rest.push(r);
+  });
+  const row = (r, inBudget) => {
+    const ai = rk.get(r.card.i), id = esc(r.card.i);
+    return `<div class="wl-row idea-row${inBudget ? '' : ' is-later'}" data-id="${id}" data-grade="${esc(r.grade)}" role="link" tabindex="0">${_thumb(r.card, r.w.img)}
+      <div class="wl-main"><div class="wl-name">${esc(r.card.n)}${_langTag(r.card)}</div>
+        <div class="wl-sub"><span class="wl-why">${esc(ai?.reason || (r.state === 'watch' && r.why === 'No target set' ? 'No target set' : r.why))}</span></div></div>
+      <div class="wl-col wl-now"><b>${r.est ? '~' : ''}${fmtShort(r.price)}</b><span>${_printTag(r.print)}${gradeLabel(r.grade)}</span></div>
+      ${inBudget || held[r.card.i] ? `<button type="button" class="wl-link bdg-skip" data-bdg-hold="${id}">${held[r.card.i] ? 'Undo' : 'Skip'}</button>` : '<span class="bdg-skip"></span>'}
+    </div>`;
+  };
+  const title = document.getElementById('bdgBuysTitle');
+  if (title) title.textContent = fits.length ? `What it would buy, ${_gbp0(spend)}` : 'From your watchlist';
+  if (btn) {
+    btn.style.display = cards.length > 1 ? '' : 'none';
+    btn.disabled = _aiaRankingLoading;
+    btn.textContent = _aiaRankingLoading ? 'Ranking…' : _aiaRanking ? 'Rank again' : 'Rank with AI';
+  }
+  const list = [...fits.map(r => row(r, true)), ...rest.map(r => row(r, false))];
+  host.innerHTML = (_aiaRankingError ? `<p class="list-note is-warn">${esc(_aiaRankingError)}</p>` : '')
+    + (!cards.length ? '<p class="cv-none">Watch a card and it shows up here when the money stretches to it.</p>'
+      : (!fits.length && money != null ? `<p class="list-note">Nothing on your watchlist fits in ${_gbp0(money)}.</p>` : '') + _fitList(list, 342 + 42 * document.querySelectorAll('#pageBudget tbody tr').length, 3));
+}
+
+function setupBudgetPage() {
+  const el = document.getElementById('pageBudget');
+  if (!el) return;
+  let t = null;
+  el.addEventListener('input', e => {
+    if (e.target.id === 'bdgTargetInput') _bdgData.target = parseFloat(e.target.value) || 0;
+    else if (e.target.matches('.bdg-inp')) {
+      const { month, field } = e.target.dataset;
+      (_bdgData.months[month] = _bdgData.months[month] || { packs: 0, singles: 0, sold: 0 })[field] = parseFloat(e.target.value) || 0;
+    } else return;
     _saveBudget(_bdgData);
-    _bdgRefreshAll(el);
+    _bdgPaint();
+    clearTimeout(t); t = setTimeout(_bdgBuys, 300);
+  });
+  el.addEventListener('click', e => {
+    const y = e.target.closest('[data-bdg-year]'), h = e.target.closest('[data-bdg-hold]');
+    if (y) { _bdgYear = +y.dataset.bdgYear; renderBudgetPage(); }
+    else if (h) { _aiaToggleHold(h.dataset.bdgHold); _bdgBuys(); }
+    else if (e.target.closest('#bdgAllBtn')) { _bdgAll = !_bdgAll; renderBudgetPage(); }
+    else if (e.target.closest('[data-ideas-all]')) { _ideasShowAll = true; _bdgBuys(); }
+    else if (e.target.closest('#bdgRankBtn')) _aiaFetchRanking(readWatchlist().filter(r => r.price > 0), _getBudgetMonthRemaining()?.remaining ?? null);
+    else _rowClick(e);
   });
 }
 
-function _bdgRefreshMonth(el, key, effInfo) {
-  const { target: effTarget, rollover } = effInfo || { target: _bdgData.target || 0, rollover: 0 };
-  const budgetOn = (_bdgData.target || 0) > 0;
-  const md      = _budgetMonth(_bdgData, key);
-  const gross   = (md.packs || 0) + (md.singles || 0);
-  const net     = gross - (md.sold || 0);
-  const under   = !budgetOn || net <= effTarget;
-  const pct     = _budgetMonthPct(net, effTarget);
-  const hasData = gross > 0 || md.sold > 0;
-  const card    = el.querySelector(`[data-month-card="${key}"]`);
-  if (!card) return;
-
-  // Rollover indicator
-  const rolloverRow = card.querySelector(`[data-rollover-row="${key}"]`);
-  if (rolloverRow) {
-    if (rollover !== 0) {
-      rolloverRow.textContent = _bdgRolloverText(rollover, effTarget);
-      rolloverRow.classList.toggle('bdg-rollover-neg', rollover < 0);
-      rolloverRow.style.display = '';
-    } else {
-      rolloverRow.style.display = 'none';
-    }
-  }
-
-  // Net row
-  const netRow = card.querySelector(`[data-net-row="${key}"]`);
-  if (netRow) netRow.innerHTML = _budgetMonthNetHTML(md, effTarget, budgetOn);
-
-  // Status badge
-  const status = card.querySelector('.bdg-status');
-  if (status) {
-    status.className = `bdg-status ${hasData ? (under ? 'bdg-status-ok' : 'bdg-status-over') : 'bdg-status-none'}`;
-    status.textContent = hasData ? (under ? '✓ Under' : '✗ Over') : '—';
-  }
-
-  // Progress bar
-  const fill = card.querySelector('.bdg-progress-fill');
-  if (fill) {
-    fill.style.width = pct + '%';
-    fill.className = `bdg-progress-fill ${pct >= 100 ? 'bdg-fill-over' : pct >= 80 ? 'bdg-fill-warn' : 'bdg-fill-ok'}`;
-  }
-  const lbl = card.querySelector('.bdg-progress-lbl');
-  if (lbl) lbl.textContent = _gbp(net) + ' / ' + _gbp(effTarget);
+// Cards skipped this month — pkm-aia-holds-v1, forgotten when the month turns.
+function _aiaHoldsGet() {
+  try {
+    const all = JSON.parse(localStorage.getItem('pkm-aia-holds-v1') || '{}'), m = _bdgNow();
+    return Object.fromEntries(Object.entries(all).filter(([, v]) => v === m));
+  } catch { return {}; }
 }
-
-function _bdgRefreshAll(el) {
-  const effs = _computeEffectiveTargets(_bdgData);
-  BUDGET_MONTHS.forEach(m => _bdgRefreshMonth(el, m.key, effs[m.key]));
-  const aw = el.querySelector('#bdgAnalyticsWrap');
-  if (aw) aw.innerHTML = _budgetAnalyticsHTML(_bdgData);
-  const cc = el.querySelector('#bdgChartContainer');
-  if (cc) cc.innerHTML = _budgetChartHTML(_bdgData);
+function _aiaToggleHold(id) {
+  const all = _aiaHoldsGet();
+  if (all[id]) delete all[id]; else all[id] = _bdgNow();
+  try { localStorage.setItem('pkm-aia-holds-v1', JSON.stringify(all)); } catch {}
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -27444,15 +23603,6 @@ function _cardScoreData(card) {
   return { score: Math.max(-100, Math.min(100, Math.round(score))), reason };
 }
 
-function _cardScoreBadgeHtml(card) {
-  if (!card) return '';
-  const { score, reason } = _cardScoreData(card);
-  const cls = score >= 0 ? 'vg-score-pos' : 'vg-score-neg';
-  const sign = score > 0 ? '+' : '';
-  const reasonHtml = reason ? `<span class="card-score-reason">${esc(reason)}</span>` : '';
-  return `<div class="card-score-wrap"><span class="vg-score card-score-badge ${cls}">${sign}${score}</span>${reasonHtml}</div>`;
-}
-
 function _vgLadderHTML(card) {
   const { rawGBP, ladder, hasLive } = _vgLadder(card);
   const isGS = _vgIsGoldStar(card);
@@ -27517,31 +23667,23 @@ function _vgCardRowHTML(card, data) {
   // Yellow outline only when a deal rung is actually within the per-card budget
   const isDeal = ladder.some(l => l.score !== null && l.score >= VG_DEAL_SCORE && l.gbp <= getMaxBudgetGBP());
   const targetBadge = target
-    ? `<span class="vg-row-target ${target.owned ? 'vg-row-owned' : ''}">${target.owned ? '✓' : '★'} PSA ${target.grade}</span>`
+    ? `<span class="vg-row-target ${target.owned ? 'vg-row-owned' : ''}">${target.owned ? 'Have' : 'Want'} PSA ${target.grade}</span>`
     : '';
   const dealScore  = _vgDealScore(card);
-  const scoreCls   = dealScore >= 0 ? 'vg-score-pos' : 'vg-score-neg';
   const scoreSign  = dealScore > 0 ? '+' : '';
-  const scoreBadge = `<span class="vg-score vg-deal-score ${scoreCls}" title="Deal score ${scoreSign}${dealScore}/100">${scoreSign}${dealScore}</span>`;
   const isExcellent = dealScore >= 60;
   const bestGradeRow = isDeal
     ? ladder.reduce((b, r) => r.score !== null && (b === null || r.score > b.score) ? r : b, null)
     : null;
-  const buyBtn = bestGradeRow
-    ? `<a class="vg-buy-btn" href="${_vgEbayUrl(card, bestGradeRow.g)}" target="_blank" rel="noopener noreferrer">Buy ↗</a>`
-    : '';
   return `<details class="vg-card${isExcellent ? ' vg-card--excellent' : isDeal ? ' vg-card-deal' : ''}" data-vg-card="${esc(card.i)}">
-    <summary class="vg-card-summary">
-      <img class="vg-card-img" src="${esc(getCardImg(card) || '')}" alt="" loading="lazy" decoding="async" onerror="_onImgError(this)">
-      <span class="vg-card-num">${card.cn ? '#' + esc(String(card.cn)) : ''}</span>
-      <span class="vg-card-name">${esc(card.n)}</span>
-      <span class="vg-card-meta">${esc(card.r || '')}</span>
-      ${_vgIsGoldStar(card) ? '<span class="vg-gs-badge">★ Gold Star</span>' : ''}
-      ${targetBadge}
-      ${scoreBadge}
-      ${buyBtn}
-      <span class="vg-card-raw">${rawGBP > 0 ? fmtGBPDirect(rawGBP) : '—'}</span>
-      <button class="vg-open-btn" data-vg-open="${esc(card.i)}" title="Open in Predict">↗</button>
+    <summary class="wl-row vg-row">
+      ${_thumb(card)}
+      <span class="wl-main"><span class="wl-name">${esc(card.n)}</span>
+        <span class="wl-sub">${targetBadge}${_vgIsGoldStar(card) ? '<span class="wl-why">Gold Star</span>' : ''}<span class="wl-set">${esc([card.cn ? '#' + card.cn : '', card.r].filter(Boolean).join(' '))}</span></span></span>
+      ${bestGradeRow ? `<a class="wl-link" href="${_vgEbayUrl(card, bestGradeRow.g)}" target="_blank" rel="noopener noreferrer">Buy PSA ${bestGradeRow.g}</a>` : ''}
+      <span class="wl-col wl-fig if-open" title="Buy score, from -100 to 100"><b class="${dealScore > 0 ? 'is-up' : dealScore < 0 ? 'is-down' : ''}">${scoreSign}${dealScore}</b><span>score</span></span>
+      <span class="wl-col wl-now"><b>${rawGBP > 0 ? fmtShort(rawGBP) : '—'}</b><span>raw</span></span>
+      <button class="wl-x" type="button" data-vg-open="${esc(card.i)}" aria-label="Open ${esc(card.n)}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
     </summary>
     <div class="vg-ladder" data-vg-ladder="${esc(card.i)}"></div>
   </details>`;
@@ -27572,7 +23714,7 @@ function _vgTargetsHTML(data) {
   }).join('');
   return `<div class="vg-targets card">
     <div class="vg-targets-hd">
-      <span class="vg-targets-title">My Vintage Targets</span>
+      <span class="vg-targets-title">Vintage targets</span>
       <span class="vg-targets-meta">${entries.length} card${entries.length !== 1 ? 's' : ''} · ${ownedCount} owned${totalGBP > 0 ? ` · est ${fmtGBPDirect(totalGBP)} to complete` : ''}${ownedGBP > 0 ? ` · ${fmtGBPDirect(ownedGBP)} secured` : ''}</span>
     </div>
     <div class="vg-targets-list">${rows}</div>
@@ -27587,7 +23729,7 @@ function renderVintagePage() {
   // Deep links can land here before the async card DB decode finishes —
   // show a loading state and retry while the page is still visible.
   if (!allSets.length || !searchIndex || !searchIndex.length) {
-    el.innerHTML = '<div class="app"><p style="padding:40px;text-align:center;color:var(--text-muted)">Loading card database…</p></div>';
+    el.innerHTML = '<header class="pg-head"><h1 class="pg-title">Vintage</h1></header><p class="cv-none">Loading cards</p>';
     setTimeout(() => { if (el.style.display !== 'none') renderVintagePage(); }, 400);
     return;
   }
@@ -27595,7 +23737,7 @@ function renderVintagePage() {
   // everything in the Vintage page already predates VINTAGE_CUTOFF (2003/07).
   const sets = _vgPre2003 ? allSets.filter(s => s.releaseDate.slice(0, 4) < '2003') : allSets;
   if (!sets.length) {
-    el.innerHTML = '<div class="app"><p style="padding:40px;text-align:center;color:var(--text-muted)">No sets before 2003 for this language.</p></div>';
+    el.innerHTML = '<header class="pg-head"><h1 class="pg-title">Vintage</h1></header><p class="cv-none">No sets before 2003 for this language.</p>';
     return;
   }
   const selectedSet = isJP ? _vgSelectedSetJP : _vgSelectedSet;
@@ -27645,48 +23787,31 @@ function renderVintagePage() {
   // Reset variant if it no longer applies to the active set
   if (_vgVariant === '1sted'      && !setIs1ed)        _vgVariant = 'unlimited';
   if (_vgVariant === 'shadowless' && !setIsShadowless) _vgVariant = 'unlimited';
-  const subLine = isJP
-    ? 'Japanese WOTC-era sets · 2000 – 2003 · tap a card for its grade ladder'
-    : 'WOTC era 1999 – 2003 · PSA-first collecting · tap a card for its grade ladder';
   const jpNote = isJP
-    ? '<div class="vg-jp-note">No price data in the DB for JP vintage. Expand a card and fetch live prices for estimates.</div>'
+    ? '<p class="list-note">No stored prices for Japanese vintage. Open a card to fetch them.</p>'
     : '';
 
+  const chip = (on, attr, label) => `<button type="button" class="chip${on ? ' is-on' : ''}" ${attr}>${label}</button>`;
   el.innerHTML = `
-    <div class="app vg-page">
-      <div class="vg-page-hd">
-        <div class="vg-page-hd-top">
-          <div class="vg-page-title">Vintage</div>
-          <div class="vg-lang-toggle">
-            <button class="vg-lang-btn ${!isJP ? 'vg-lang-active' : ''}" data-vg-lang="en">EN</button>
-            <button class="vg-lang-btn ${isJP ? 'vg-lang-active' : ''}" data-vg-lang="jp">JP</button>
-          </div>
-        </div>
-        <div class="vg-page-sub">${subLine}</div>
-        <div class="vg-era-toggle">
-          <button class="vg-era-btn ${!_vgPre2003 ? 'vg-era-active' : ''}" data-vg-era="all">All sets</button>
-          <button class="vg-era-btn ${_vgPre2003 ? 'vg-era-active' : ''}" data-vg-era="pre2003">Before 2003</button>
-        </div>
-      </div>
-      ${setHasVariants ? `<div class="vg-variant-toggle">
-        <button class="vg-variant-btn${_vgVariant === 'unlimited' ? ' vg-variant-active' : ''}" data-vg-variant="unlimited">Unlimited</button>
-        ${setIs1ed        ? `<button class="vg-variant-btn${_vgVariant === '1sted'      ? ' vg-variant-active' : ''}" data-vg-variant="1sted">1st Edition</button>` : ''}
-        ${setIsShadowless ? `<button class="vg-variant-btn${_vgVariant === 'shadowless' ? ' vg-variant-active' : ''}" data-vg-variant="shadowless">Shadowless</button>` : ''}
-      </div>` : ''}
-      ${jpNote}
-      ${_vgTargetsHTML(data)}
-      <div class="vg-set-chips">${chips}</div>
-      <div class="vg-set-bar">
-        <span class="vg-set-title">${esc(setInfo?.name || '')} <span class="vg-set-count">${cards.length} cards</span></span>
-        <select id="vgSortSel" class="binder-sort-sel">
-          <option value="num" ${_vgSort === 'num' ? 'selected' : ''}>Set number</option>
-          ${!isJP ? `<option value="price" ${_vgSort === 'price' ? 'selected' : ''}>Price high–low</option>` : ''}
-          <option value="score" ${_vgSort === 'score' ? 'selected' : ''}>Buy score</option>
-          <option value="name" ${_vgSort === 'name' ? 'selected' : ''}>A–Z</option>
-        </select>
-      </div>
-      <div class="vg-card-list" id="vgCardList">${rows || '<p class="vg-empty">No cards in the database for this set.</p>'}</div>
-    </div>`;
+    <header class="pg-head"><h1 class="pg-title">Vintage</h1>
+      <div class="seg vg-lang">${[['en', 'English'], ['jp', 'Japanese']].map(([k, l]) => `<button type="button" class="seg-btn${(k === 'jp') === isJP ? ' is-on' : ''}" data-vg-lang="${k}">${l}</button>`).join('')}</div></header>
+    <div class="vg-set-chips">${chips}</div>
+    <div class="vg-bar">
+      <div class="chips">${chip(!_vgPre2003, 'data-vg-era="all"', 'All sets')}${chip(_vgPre2003, 'data-vg-era="pre2003"', 'Before 2003')}${
+        setHasVariants ? `<span class="chips-gap"></span>${chip(_vgVariant === 'unlimited', 'data-vg-variant="unlimited"', 'Unlimited')}${
+          setIs1ed ? chip(_vgVariant === '1sted', 'data-vg-variant="1sted"', '1st Edition') : ''}${
+          setIsShadowless ? chip(_vgVariant === 'shadowless', 'data-vg-variant="shadowless"', 'Shadowless') : ''}` : ''}</div>
+    </div>
+    ${jpNote}
+    ${_vgTargetsHTML(data)}
+    <div class="cv-hd vg-set-bar"><h2>${esc(setInfo?.name || '')} <span class="vg-set-count">${cards.length}</span></h2>
+      <select id="vgSortSel" aria-label="Sort cards">
+        <option value="num" ${_vgSort === 'num' ? 'selected' : ''}>Set number</option>
+        ${!isJP ? `<option value="price" ${_vgSort === 'price' ? 'selected' : ''}>Price</option>` : ''}
+        <option value="score" ${_vgSort === 'score' ? 'selected' : ''}>Buy score</option>
+        <option value="name" ${_vgSort === 'name' ? 'selected' : ''}>A to Z</option>
+      </select></div>
+    <div class="vg-card-list" id="vgCardList">${rows || '<p class="cv-none">No cards in the database for this set.</p>'}</div>`;
 
   _vgWire(el);
 }
@@ -27986,7 +24111,7 @@ async function _soRefreshPrices() {
   const countEl = document.getElementById('soProgressCount');
   const etaEl  = document.getElementById('soProgressEta');
 
-  if (btn) { btn.disabled = true; btn.textContent = '↻ Refreshing…'; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Refreshing…'; }
   if (popup) popup.style.display = 'block';
 
   const total = ids.length;
@@ -28018,7 +24143,7 @@ async function _soRefreshPrices() {
   await Promise.all(Array.from({ length: 6 }, _soWorker));
 
   _soRefreshRunning = false;
-  if (btn) { btn.disabled = false; btn.textContent = '↻ Refresh Prices'; }
+  if (btn) { btn.disabled = false; btn.textContent = 'Refresh prices'; }
   if (fill)    fill.style.width    = '100%';
   if (countEl) countEl.textContent = `${total} / ${total}`;
   if (etaEl)   etaEl.textContent   = 'complete';
@@ -28034,12 +24159,10 @@ function _soShowSubFilter(showEdToggle) {
   const grades = [['raw','Raw'],['psa4','PSA 4'],['psa5','PSA 5'],['psa6','PSA 6'],
                   ['psa7','PSA 7'],['psa8','PSA 8'],['psa9','PSA 9'],['psa10','PSA 10']];
   let html = grades.map(([k, lbl]) =>
-    `<button class="so-sf-btn${_soSubGrade === k ? ' active' : ''}" data-sf-grade="${k}">${lbl}</button>`
+    `<button class="chip${_soSubGrade === k ? ' is-on' : ''}" type="button" data-sf-grade="${k}">${lbl}</button>`
   ).join('');
   if (showEdToggle) {
-    html += `<span class="so-sf-sep"></span>`;
-    html += `<button class="so-sf-btn${!_soVintage1stEd ? ' active' : ''}" data-sf-ed="all">All</button>`;
-    html += `<button class="so-sf-btn so-sf-btn--1sted${_soVintage1stEd ? ' active' : ''}" data-sf-ed="1sted">1st Ed</button>`;
+    html += `<button class="chip${_soVintage1stEd ? ' is-on' : ''}" type="button" data-sf-ed="${_soVintage1stEd ? 'all' : '1sted'}">1st Edition only</button>`;
   }
   sfEl.innerHTML = html;
   if (!sfEl._sfBound) {
@@ -28059,14 +24182,31 @@ function _soHideSubFilter() {
   if (sfEl) sfEl.style.display = 'none';
 }
 
+// One row for every finder list: the card, why it is here, one figure, the price.
+function _finderRow(card, { grade, why, col, colCap, cls = '', gbp, cap }) {
+  const on = !!wlEntry(card.i);
+  return `<div class="wl-row idea-row" data-id="${esc(card.i)}"${grade ? ` data-grade="${esc(grade)}"` : ''} role="link" tabindex="0">
+    ${_thumb(card)}
+    <div class="wl-main"><div class="wl-name">${esc(card.n)}${_langTag(card)}</div>
+      <div class="wl-sub"><span class="wl-why">${esc(why)}</span><span class="wl-set">${esc([card.s, card.cn ? '#' + card.cn : ''].filter(Boolean).join(' '))}</span></div></div>
+    <div class="wl-col wl-fig"><b class="${cls}">${col}</b><span>${colCap}</span></div>
+    <div class="wl-col wl-now"><b>${fmtShort(gbp)}</b><span>${cap}</span></div>
+    <button class="wl-eye if-open${on ? ' is-on' : ''}" type="button" data-watch="${esc(card.i)}" aria-pressed="${on}" aria-label="Watch ${esc(card.n)}">${_ICON_EYE}</button>
+  </div>`;
+}
+// As many rows as this screen holds, and a button for the rest.
+function _fitList(rows, used, min = 6) {
+  const n = _ideasShowAll ? rows.length : _fitRows(used, min);
+  return rows.slice(0, n).join('') + (rows.length > n ? `<button class="more-btn" type="button" data-ideas-all>Show ${rows.length - n} more</button>` : '');
+}
+const _signedGBP = v => (v < 0 ? '−' : '+') + fmtShort(Math.abs(v));
+
 function renderStandouts() {
   const carousel = document.getElementById('soCarousel');
-  const dotsEl   = document.getElementById('soDots');
   if (!carousel) return;
 
   if (!cardData?.cards?.length) {
-    carousel.innerHTML = '<div class="so-empty">Card database not loaded yet — please wait and try again.</div>';
-    dotsEl.innerHTML = '';
+    carousel.innerHTML = '<div class="home-empty">Card database not loaded yet — please wait and try again.</div>';
     return;
   }
 
@@ -28077,15 +24217,6 @@ function renderStandouts() {
   const wishlistIds  = new Set(wishlist.map(w => w.id).filter(Boolean));
   const priceCache   = getPriceCache();
 
-  // Batch-fetch prices for portfolio cards that lack live data (improves Upgrade / Vintage tabs)
-  const _soPortCards = portfolio.map(p => getCardById(p.id)).filter(Boolean);
-  const _soNeedPrices = _soPortCards.filter(c => !getCachedPrice(c.i) && !_batchFetchAttempted.has(c.i));
-  if (_soNeedPrices.length) {
-    fetchBatchPrices(_soNeedPrices).then(fetched => {
-      if (Object.keys(fetched).length) renderStandouts();
-    }).catch(() => {});
-  }
-
   // Sub-filter (Raw | PSA 9 | PSA 10) only applies to Vintage and Spike Watch
   if (!['vintage','spike'].includes(_soGrade)) _soHideSubFilter();
 
@@ -28093,7 +24224,7 @@ function renderStandouts() {
   // — Mass Grade tab —
   if (_soGrade === 'mass') {
     const mgSubEl = document.getElementById('soSubtitle');
-    if (mgSubEl) mgSubEl.textContent = 'Low-cost raws with high PSA 10 multiples — ideal for buying in volume and grading to hit a PSA 10.';
+    if (mgSubEl) mgSubEl.textContent = 'Cheap raws worth 5× or more as a PSA 10. Profit counts the copies that miss.';
 
     const MG_RAW_CAP_GBP = 40;
     const MG_MIN_MULT     = 5;
@@ -28156,100 +24287,9 @@ function renderStandouts() {
     const mgTop = mgCandidates.slice(0, 12);
 
     if (mgTop.length === 0) {
-      carousel.innerHTML = '<div class="so-empty">No mass-grading candidates found — need cards with raw ≤ £40 and PSA 10 at 5× or more. Refresh prices to expand results.</div>';
-      dotsEl.innerHTML = '';
+      carousel.innerHTML = '<div class="home-empty">No mass-grading candidates found — need cards with raw ≤ £40 and PSA 10 at 5× or more. Refresh prices to expand results.</div>';
     } else {
-      carousel.innerHTML = mgTop.map((item, i) => {
-        const { card, rawGBP, psa10GBP, multiplier, gradingFeeGBP, effectiveGemRate,
-                copiesNeeded, perSubCostGBP, totalOutlayGBP, subgemRecovery, netCostGBP,
-                evProfitGBP, inWishlist } = item;
-        const imgUrl     = _hiresUrl(getCardImg(card));
-        const gemPct     = (effectiveGemRate * 100).toFixed(0);
-        const profitColor = evProfitGBP >= 50 ? '#34d399' : evProfitGBP > 0 ? '#e8b634' : '#ef4444';
-        const insight    = _buildMassGradeInsight(item);
-        return `<div class="so-card" data-so-i="${i}">
-          <div class="so-img-wrap">
-            ${imgUrl ? `<img class="so-img" src="${esc(imgUrl)}" alt="" loading="lazy" decoding="async" onerror="_onImgError(this)">` : '<div class="so-img" style="background:var(--bg-raised)"></div>'}
-            <span class="so-tag" style="background:rgba(52,211,153,0.18);color:#34d399">Mass Grade</span>
-            ${inWishlist ? `<span class="so-tag" style="background:rgba(253,121,168,0.2);color:#fd79a8;top:auto;bottom:12px">Wishlist</span>` : ''}
-          </div>
-          <div class="so-body">
-            <div class="so-name" title="${esc(card.n)}">${esc(card.n)}</div>
-            <div class="so-set">${esc(card.s || '')}${card.cn ? ' · #' + esc(card.cn) : ''}</div>
-            <div class="so-mass-header">
-              <div class="so-mass-entry">
-                <span class="so-mass-entry-lbl">Raw per copy</span>
-                <span class="so-mass-entry-val">${fmtGBPDirect(rawGBP)}</span>
-              </div>
-              <div class="so-mass-mult">${multiplier.toFixed(1)}×</div>
-              <div class="so-mass-entry" style="text-align:right">
-                <span class="so-mass-entry-lbl">PSA 10 value</span>
-                <span class="so-mass-entry-val" style="color:var(--text)">${fmtGBPDirect(psa10GBP)}</span>
-              </div>
-            </div>
-            <div class="so-upgrade-scenarios">
-              <div class="so-upgrade-scenario">
-                <span class="so-upg-lbl">Copies for 1 PSA 10</span>
-                <span class="so-upg-val">~${copiesNeeded} at ${gemPct}% gem rate</span>
-              </div>
-              <div class="so-upgrade-scenario">
-                <span class="so-upg-lbl">Total outlay</span>
-                <span class="so-upg-val">${fmtGBPDirect(totalOutlayGBP)} <span class="so-upg-dim">(£${gradingFeeGBP} fee × ${copiesNeeded})</span></span>
-              </div>
-              <div class="so-upgrade-scenario">
-                <span class="so-upg-lbl">Subgem recovery</span>
-                <span class="so-upg-val">+${fmtGBPDirect(subgemRecovery)} <span class="so-upg-dim">from ${copiesNeeded - 1} lower grades</span></span>
-              </div>
-              <div class="so-upgrade-scenario" style="border-top:1px solid var(--border);padding-top:5px;margin-top:2px">
-                <span class="so-upg-lbl">Est. profit</span>
-                <span class="so-upg-val" style="color:${profitColor};font-weight:700">${evProfitGBP >= 0 ? '+' : ''}${fmtGBPDirect(evProfitGBP)}</span>
-              </div>
-            </div>
-            <div class="so-mass-insight">
-              <div class="so-mass-insight-lbl">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-7 14l-5-5 1.41-1.41L12 14.17l7.59-7.59L21 8l-9 9z"/></svg>
-                Mass Grade
-              </div>
-              <div class="so-mass-insight-txt">${esc(insight)}</div>
-            </div>
-            <div class="so-strat-badges">
-              ${_soGemBadge(card)}
-            </div>
-            <div class="so-actions">
-              <button class="so-btn-main" onclick="selectCard('${esc(card.i)}');go('predict')">View card</button>
-              ${!inWishlist
-                ? `<button class="so-btn-sec" onclick="toggleCardInWishlist('${esc(card.i)}')">+ Wishlist</button>`
-                : ''}
-            </div>
-          </div>
-        </div>`;
-      }).join('');
-
-      dotsEl.innerHTML = mgTop.map((_, i) =>
-        `<div class="so-dot${i === 0 ? ' active' : ''}" data-dot="${i}"></div>`
-      ).join('');
-
-      if (!carousel.dataset.scrollBound) {
-        carousel.dataset.scrollBound = '1';
-        carousel.addEventListener('scroll', () => {
-          const w = (carousel.querySelector('.so-card')?.offsetWidth || 1) + 16;
-          const idx = Math.round(carousel.scrollLeft / w);
-          dotsEl.querySelectorAll('.so-dot').forEach((d, i2) => d.classList.toggle('active', i2 === idx));
-        }, { passive: true });
-      }
-    }
-
-    // Wire grade toggle (same pattern as other tabs)
-    const mgToggle = document.getElementById('soGradeToggle');
-    if (mgToggle && !mgToggle.dataset.bound) {
-      mgToggle.dataset.bound = '1';
-      mgToggle.addEventListener('click', e => {
-        const btn = e.target.closest('[data-grade]');
-        if (!btn) return;
-        _soGrade = btn.dataset.grade;
-        mgToggle.querySelectorAll('.sgt-btn').forEach(b => b.classList.toggle('active', b === btn));
-        renderStandouts();
-      });
+      carousel.innerHTML = _fitList(mgTop.map(it => _finderRow(it.card, { grade: 'raw', why: `${it.multiplier.toFixed(0)}× at PSA 10, ~${it.copiesNeeded} copies`, col: _signedGBP(it.evProfitGBP), colCap: 'profit', cls: it.evProfitGBP > 0 ? 'is-up' : 'is-down', gbp: it.rawGBP, cap: 'Raw, each' })), 226);
     }
     return;
   }
@@ -28261,9 +24301,7 @@ function renderStandouts() {
 
     const swGradeLabel = _soSubGradeLabel();
     const swSubEl = document.getElementById('soSubtitle');
-    if (swSubEl) swSubEl.textContent = hasLimit
-      ? `Vintage WOTC-era holos with S/A-tier characters — ${swGradeLabel} entry within your £${maxBudgetGBP} budget, ranked by spike potential.`
-      : `Vintage WOTC-era holos with S/A-tier characters — ${swGradeLabel} entry price, ranked by spike potential.`;
+    if (swSubEl) swSubEl.textContent = `WOTC holos of the most collected characters, ${swGradeLabel} price${hasLimit ? ` within £${maxBudgetGBP}` : ''}.`;
 
     const SW_RAW_CAP_GBP = 300;
     const swVinSets = new Set([
@@ -28325,82 +24363,9 @@ function renderStandouts() {
       const noDataMsg = _soSubGrade !== 'raw'
         ? `No ${swGradeLabel} spike candidates found within budget — use "Refresh Prices" to pull graded price data, or try the Raw sub-filter.`
         : 'No spike candidates found — vintage card data may still be loading. Use "Refresh Prices" to pull WOTC-era price data.';
-      carousel.innerHTML = `<div class="so-empty">${noDataMsg}</div>`;
-      dotsEl.innerHTML = '';
+      carousel.innerHTML = `<div class="home-empty">${noDataMsg}</div>`;
     } else {
-      carousel.innerHTML = swTop.map((item, i) => {
-        const { card, rawGBP, psa9GBP, psa10GBP, multiplier, charTier, charDisplayName, inWishlist } = item;
-        const imgUrl = _hiresUrl(getCardImg(card));
-        const tierClass = charTier === 'S' ? 'so-sw-tier--s' : charTier === 'A' ? 'so-sw-tier--a' : 'so-sw-tier--b';
-        const insight = _buildSpikeWatchInsight(item);
-        const multStr = multiplier > 0 ? `${multiplier.toFixed(1)}×` : '—';
-        const psa10Str = psa10GBP > 0 ? fmtGBPDirect(psa10GBP) : 'Refresh for data';
-        // Entry label / value based on sub-grade selection
-        const entryLbl = _soSubGrade === 'raw' ? 'Raw now' : `${swGradeLabel} entry`;
-        const entryVal = item.entryGBP > 0 ? fmtGBPDirect(item.entryGBP) : '—';
-        return `<div class="so-card" data-so-i="${i}">
-          <div class="so-img-wrap">
-            ${imgUrl ? `<img class="so-img" src="${esc(imgUrl)}" alt="" loading="lazy" decoding="async" onerror="_onImgError(this)">` : '<div class="so-img" style="background:var(--bg-raised)"></div>'}
-            <span class="so-tag" style="background:rgba(167,139,250,0.18);color:#a78bfa">Spike Watch</span>
-            ${inWishlist ? `<span class="so-tag" style="background:rgba(253,121,168,0.2);color:#fd79a8;top:auto;bottom:12px">Wishlist</span>` : ''}
-          </div>
-          <div class="so-body">
-            <div class="so-name" title="${esc(card.n)}">${esc(card.n)}</div>
-            <div class="so-set">${esc(card.s || '')}${card.cn ? ' \xb7 #' + esc(card.cn) : ''}</div>
-            <div class="so-sw-header">
-              <span class="so-sw-tier ${tierClass}">${charTier}-tier</span>
-              <span class="so-sw-rarity">${esc(card.r || card.rc || '')}</span>
-              ${_soGemBadge(card)}
-            </div>
-            <div class="so-upgrade-scenarios">
-              <div class="so-upgrade-scenario">
-                <span class="so-upg-lbl">${entryLbl}</span>
-                <span class="so-upg-val">${entryVal}</span>
-              </div>
-              <div class="so-upgrade-scenario">
-                <span class="so-upg-lbl">PSA 10</span>
-                <span class="so-upg-val">${psa10Str}${psa10GBP > 0 ? ` <span class="so-upg-dim">${multStr} premium</span>` : ''}</span>
-              </div>
-            </div>
-            <div class="so-key-insight" style="border-color:rgba(167,139,250,0.25)">
-              <div class="so-key-insight-lbl" style="color:#a78bfa">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm1 15h-2v-6h2zm0-8h-2V7h2z"/></svg>
-                Spike Signals
-              </div>
-              <div class="so-key-insight-txt">${esc(insight)}</div>
-            </div>
-            <div class="so-actions">
-              <button class="so-btn-main" onclick="selectCard('${esc(card.i)}');go('predict')">View card</button>
-              ${!inWishlist ? `<button class="so-btn-sec" onclick="toggleCardInWishlist('${esc(card.i)}')">+ Wishlist</button>` : ''}
-            </div>
-          </div>
-        </div>`;
-      }).join('');
-
-      dotsEl.innerHTML = swTop.map((_, i) =>
-        `<div class="so-dot${i === 0 ? ' active' : ''}" data-dot="${i}"></div>`
-      ).join('');
-
-      if (!carousel.dataset.scrollBound) {
-        carousel.dataset.scrollBound = '1';
-        carousel.addEventListener('scroll', () => {
-          const w = (carousel.querySelector('.so-card')?.offsetWidth || 1) + 16;
-          const idx = Math.round(carousel.scrollLeft / w);
-          dotsEl.querySelectorAll('.so-dot').forEach((d, i2) => d.classList.toggle('active', i2 === idx));
-        }, { passive: true });
-      }
-    }
-
-    const swToggle = document.getElementById('soGradeToggle');
-    if (swToggle && !swToggle.dataset.bound) {
-      swToggle.dataset.bound = '1';
-      swToggle.addEventListener('click', e => {
-        const btn = e.target.closest('[data-grade]');
-        if (!btn) return;
-        _soGrade = btn.dataset.grade;
-        swToggle.querySelectorAll('.sgt-btn').forEach(b => b.classList.toggle('active', b === btn));
-        renderStandouts();
-      });
+      carousel.innerHTML = _fitList(swTop.map(it => _finderRow(it.card, { grade: _soSubGrade, why: `${it.charTier}-tier${it.multiplier > 0 ? `, PSA 10 is ${it.multiplier.toFixed(0)}× raw` : ''}`, col: it.psa10GBP > 0 ? fmtShort(it.psa10GBP) : '—', colCap: 'PSA 10', gbp: it.entryGBP, cap: swGradeLabel })), 270);
     }
     return;
   }
@@ -28409,7 +24374,7 @@ function renderStandouts() {
   // — Buy Raw + Grade tab —
   if (_soGrade === 'grade') {
     const grSubEl = document.getElementById('soSubtitle');
-    if (grSubEl) grSubEl.textContent = 'Cards where buying raw and grading with PSA is the strongest probability-weighted 5yr play — sorted by expected profit after fees. Source raw copies on ungraded.com.';
+    if (grSubEl) grSubEl.textContent = 'Buying raw and grading it, averaged over every grade it could come back as.';
 
     const GR_MIN_EV_PROFIT_GBP = 20;
 
@@ -28448,87 +24413,9 @@ function renderStandouts() {
     const grTop = grCandidates.slice(0, 12);
 
     if (grTop.length === 0) {
-      carousel.innerHTML = '<div class="so-empty">No strong grade candidates found — cards need a PSA 10 anchor price to compute grading EV. Use "Refresh Prices" to pull live data.</div>';
-      dotsEl.innerHTML = '';
+      carousel.innerHTML = '<div class="home-empty">No strong grade candidates found — cards need a PSA 10 anchor price to compute grading EV. Use "Refresh Prices" to pull live data.</div>';
     } else {
-      carousel.innerHTML = grTop.map((item, i) => {
-        const { card, rawEntryGBP, gradingFeeGBP, totalOutlayGBP, evProfitGBP, roi, gemRate, copiesNeeded, psa10GBP, inWishlist } = item;
-        const imgUrl      = _hiresUrl(getCardImg(card));
-        const roiColor    = roi >= 100 ? '#34d399' : roi >= 50 ? '#e8b634' : 'var(--text)';
-        const profitColor = evProfitGBP >= 100 ? '#34d399' : evProfitGBP >= 50 ? '#e8b634' : 'var(--text-muted)';
-        const gemPct      = (gemRate * 100).toFixed(0);
-        const copiesStr   = copiesNeeded ? `~${copiesNeeded} copies for PSA 10` : '';
-        const searchQ     = encodeURIComponent((card.n || '') + ' ' + (card.s || '').split(' ')[0]);
-        return `<div class="so-card" data-so-i="${i}">
-          <div class="so-img-wrap">
-            ${imgUrl ? `<img class="so-img" src="${esc(imgUrl)}" alt="" loading="lazy" decoding="async" onerror="_onImgError(this)">` : '<div class="so-img" style="background:var(--bg-raised)"></div>'}
-            <span class="so-tag" style="background:rgba(251,146,60,0.18);color:#fb923c">Grade Target</span>
-            ${inWishlist ? `<span class="so-tag" style="background:rgba(253,121,168,0.2);color:#fd79a8;top:auto;bottom:12px">Wishlist</span>` : ''}
-          </div>
-          <div class="so-body">
-            <div class="so-name" title="${esc(card.n)}">${esc(card.n)}</div>
-            <div class="so-set">${esc(card.s || '')}${card.cn ? ' \xb7 #' + esc(card.cn) : ''}</div>
-            <div class="so-strat-row">
-              <div class="so-strat-allin">
-                <span class="so-strat-lbl">Total outlay</span>
-                <span class="so-strat-price">${fmtGBPDirect(totalOutlayGBP)}</span>
-              </div>
-              <div class="so-strat-roi" style="color:${roiColor}">+${Math.round(roi)}%</div>
-            </div>
-            <div class="so-upgrade-scenarios">
-              <div class="so-upgrade-scenario">
-                <span class="so-upg-lbl">Buy raw</span>
-                <span class="so-upg-val">${fmtGBPDirect(rawEntryGBP)}</span>
-              </div>
-              <div class="so-upgrade-scenario">
-                <span class="so-upg-lbl">PSA fee</span>
-                <span class="so-upg-val">+${fmtGBPDirect(gradingFeeGBP)}</span>
-              </div>
-              <div class="so-upgrade-scenario">
-                <span class="so-upg-lbl">PSA 10 target</span>
-                <span class="so-upg-val">${psa10GBP > 0 ? fmtGBPDirect(psa10GBP) : '—'}</span>
-              </div>
-              <div class="so-upgrade-scenario">
-                <span class="so-upg-lbl">Gem rate</span>
-                <span class="so-upg-val">${gemPct}%${copiesStr ? ` <span class="so-upg-dim">${copiesStr}</span>` : ''}</span>
-              </div>
-              <div class="so-upgrade-scenario" style="border-top:1px solid var(--border);padding-top:5px;margin-top:2px">
-                <span class="so-upg-lbl">5yr EV profit</span>
-                <span class="so-upg-val" style="color:${profitColor};font-weight:700">${evProfitGBP >= 0 ? '+' : ''}${fmtGBPDirect(evProfitGBP)} <span class="so-upg-dim">EV</span></span>
-              </div>
-            </div>
-            <div class="so-actions">
-              <button class="so-btn-main" onclick="selectCard('${esc(card.i)}');go('predict')">View card</button>
-              <a class="so-btn-sec so-btn-ungraded" href="https://www.ungraded.com/search?q=${searchQ}" target="_blank" rel="noopener">Buy raw ↗</a>
-            </div>
-          </div>
-        </div>`;
-      }).join('');
-
-      dotsEl.innerHTML = grTop.map((_, i) =>
-        `<div class="so-dot${i === 0 ? ' active' : ''}" data-dot="${i}"></div>`
-      ).join('');
-
-      if (!carousel.dataset.scrollBound) {
-        carousel.dataset.scrollBound = '1';
-        carousel.addEventListener('scroll', () => {
-          const w = (carousel.querySelector('.so-card')?.offsetWidth || 1) + 16;
-          const idx = Math.round(carousel.scrollLeft / w);
-          dotsEl.querySelectorAll('.so-dot').forEach((d, i2) => d.classList.toggle('active', i2 === idx));
-        }, { passive: true });
-      }
-    }
-
-    const grToggle = document.getElementById('soGradeToggle');
-    if (grToggle && !grToggle.dataset.bound) {
-      grToggle.dataset.bound = '1';
-      grToggle.addEventListener('click', e => {
-        const btn = e.target.closest('[data-grade]');
-        if (!btn) return;
-        _soGrade = btn.dataset.grade;
-        grToggle.querySelectorAll('.sgt-btn').forEach(b => b.classList.toggle('active', b === btn));
-        renderStandouts();
-      });
+      carousel.innerHTML = _fitList(grTop.map(it => _finderRow(it.card, { grade: 'raw', why: `${(it.gemRate * 100).toFixed(0)}% gem rate${gemRateIsMeasured(it.card) ? '' : ', assumed'}`, col: `+${Math.round(it.roi)}%`, colCap: '5 years', cls: 'is-up', gbp: it.totalOutlayGBP, cap: 'raw + grading' })), 226);
     }
     return;
   }
@@ -28541,9 +24428,7 @@ function renderStandouts() {
     const vGradeLabel = _soSubGradeLabel();
     const vEdLabel    = _soVintage1stEd ? '1st Edition ' : '';
     const vSubEl = document.getElementById('soSubtitle');
-    if (vSubEl) vSubEl.textContent = hasLimit
-      ? `Best ${vEdLabel}WOTC-era ${vGradeLabel} buys within your £${maxBudgetGBP} budget — ranked by risk-adjusted 5yr ROI.`
-      : `Best ${vEdLabel}WOTC-era ${vGradeLabel} entries (1999–2003) — ranked by risk-adjusted 5yr ROI.`;
+    if (vSubEl) vSubEl.textContent = `Best ${vEdLabel}WOTC-era ${vGradeLabel} buys${hasLimit ? ` within £${maxBudgetGBP}` : ''}, by risk-adjusted return.`;
 
     const vintageSets = new Set([
       ...((typeof _vintageSets === 'function' ? _vintageSets() : []).map(s => s.code)),
@@ -28596,80 +24481,9 @@ function renderStandouts() {
       const filterDesc = _soVintage1stEd ? ' 1st Edition' : '';
       const budgetMsg  = hasLimit ? ` within your £${maxBudgetGBP} budget` : '';
       const gradeMsg   = _soSubGrade !== 'raw' ? ` for ${vGradeLabel}` : '';
-      carousel.innerHTML = `<div class="so-empty">No${filterDesc} vintage standouts found${gradeMsg}${budgetMsg}. Use "Refresh Prices" to pull WOTC-era card data.</div>`;
-      dotsEl.innerHTML = '';
+      carousel.innerHTML = `<div class="home-empty">No${filterDesc} vintage standouts found${gradeMsg}${budgetMsg}. Use "Refresh Prices" to pull WOTC-era card data.</div>`;
     } else {
-      carousel.innerHTML = vsTop.map((item, i) => {
-        const { card, strat, todayGBP, yr5GBP, profitGBP, roi, risk, inWishlist, is1stEd } = item;
-        const imgUrl    = _hiresUrl(getCardImg(card));
-        const roiColor  = roi >= 100 ? '#34d399' : roi >= 50 ? '#e8b634' : 'var(--text)';
-        const riskClass = risk === 'low' ? 'so-risk-low' : risk === 'high' ? 'so-risk-high' : 'so-risk-med';
-        const riskLabel = risk === 'low' ? 'Low risk' : risk === 'high' ? 'High risk' : 'Med risk';
-        const insight   = _buildVintageInsight(item);
-        const cachedPc  = priceCache[card.i];
-        const pcVariant = _pcVariantLabel(cachedPc?.pcName || '');
-        const tagHtml   = inWishlist
-          ? `<span class="so-tag" style="background:rgba(253,121,168,0.2);color:#fd79a8">Wishlist</span>`
-          : is1stEd
-            ? `<span class="so-tag" style="background:rgba(232,182,52,0.2);color:#e8b634">1st Ed avail</span>`
-            : `<span class="so-tag" style="background:rgba(232,182,52,0.1);color:#e8b634">WOTC</span>`;
-        return `<div class="so-card" data-so-i="${i}">
-          <div class="so-img-wrap">
-            ${imgUrl ? `<img class="so-img" src="${esc(imgUrl)}" alt="" loading="lazy" decoding="async" onerror="_onImgError(this)">` : '<div class="so-img" style="background:var(--bg-raised)"></div>'}
-            ${tagHtml}
-          </div>
-          <div class="so-body">
-            <div class="so-name" title="${esc(card.n)}">${esc(card.n)}</div>
-            <div class="so-set">${esc(card.s || '')}${card.cn ? ' \xb7 #' + esc(card.cn) : ''}</div>
-            <div class="so-strat-row">
-              <div class="so-strat-allin">
-                <span class="so-strat-lbl">${esc(strat.label)}</span>
-                <span class="so-strat-price">${fmtGBPDirect(todayGBP)}</span>
-              </div>
-              <div class="so-strat-roi" style="color:${roiColor}">+${Math.round(roi)}%</div>
-            </div>
-            <div class="so-strat-meta">5yr target ${fmtGBPDirect(yr5GBP)} \xb7 profit ${profitGBP >= 0 ? '+' : ''}${fmtGBPDirect(profitGBP)}</div>
-            <div class="so-pc-variant">Pricing: ${esc(pcVariant)}${is1stEd && pcVariant === 'Unlimited' ? ' · <span class="so-1sted-avail">1st Ed +3–10×</span>' : ''}</div>
-            <div class="so-key-insight">
-              <div class="so-key-insight-lbl"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"/></svg>Key Insight</div>
-              <div class="so-key-insight-txt">${esc(insight)}</div>
-            </div>
-            <div class="so-strat-badges">
-              <span class="so-risk-badge ${riskClass}">${riskLabel}</span>
-              ${_soGemBadge(card)}
-            </div>
-            <div class="so-actions">
-              <button class="so-btn-main" onclick="selectCard('${esc(card.i)}');go('predict')">View card</button>
-              ${!inWishlist ? `<button class="so-btn-sec" onclick="toggleCardInWishlist('${esc(card.i)}')">+ Wishlist</button>` : ''}
-            </div>
-          </div>
-        </div>`;
-      }).join('');
-
-      dotsEl.innerHTML = vsTop.map((_, i) =>
-        `<div class="so-dot${i === 0 ? ' active' : ''}" data-dot="${i}"></div>`
-      ).join('');
-
-      if (!carousel.dataset.scrollBound) {
-        carousel.dataset.scrollBound = '1';
-        carousel.addEventListener('scroll', () => {
-          const w = (carousel.querySelector('.so-card')?.offsetWidth || 1) + 16;
-          const idx = Math.round(carousel.scrollLeft / w);
-          dotsEl.querySelectorAll('.so-dot').forEach((d, i2) => d.classList.toggle('active', i2 === idx));
-        }, { passive: true });
-      }
-    }
-
-    const vToggle = document.getElementById('soGradeToggle');
-    if (vToggle && !vToggle.dataset.bound) {
-      vToggle.dataset.bound = '1';
-      vToggle.addEventListener('click', e => {
-        const btn = e.target.closest('[data-grade]');
-        if (!btn) return;
-        _soGrade = btn.dataset.grade;
-        vToggle.querySelectorAll('.sgt-btn').forEach(b => b.classList.toggle('active', b === btn));
-        renderStandouts();
-      });
+      carousel.innerHTML = _fitList(vsTop.map(it => _finderRow(it.card, { grade: it.strat.key, why: it.risk === 'low' ? 'Low risk' : it.risk === 'high' ? 'High risk' : 'Medium risk', col: `+${Math.round(it.roi)}%`, colCap: '5 years', cls: 'is-up', gbp: it.todayGBP, cap: gradeLabel(it.strat.key) })), 270);
     }
     return;
   }
@@ -28679,14 +24493,12 @@ function renderStandouts() {
   // are where the value picks usually sit, per the ladder walk.
   const _gradeMatch  = /^psa(\d+)$/.exec(_soGrade);
   const stratKey     = _gradeMatch ? _soGrade : 'raw';
-  const gradeLabel   = _gradeMatch ? `PSA ${_gradeMatch[1]}` : 'Raw';
+  const gradeName   = _gradeMatch ? `PSA ${_gradeMatch[1]}` : 'Raw';
 
   // Update subtitle
   const subtitleEl = document.getElementById('soSubtitle');
   if (subtitleEl) {
-    subtitleEl.textContent = hasLimit
-      ? `Best ${gradeLabel} buys within your £${maxBudgetGBP} per-card budget — ranked by 5yr projected ROI.`
-      : `Best ${gradeLabel} buys on the market — ranked by 5yr projected ROI.`;
+    subtitleEl.textContent = `Best ${gradeName} buys${hasLimit ? ` within £${maxBudgetGBP}` : ''}, by five-year return. Sold prices only.`;
   }
 
   const scored = [];
@@ -28734,113 +24546,16 @@ function renderStandouts() {
 
   if (top.length === 0) {
     const budgetMsg = hasLimit ? ` within your £${maxBudgetGBP} budget` : '';
-    carousel.innerHTML = `<div class="so-empty">No card has a sold ${gradeLabel} price${budgetMsg}.<br><br>Only grades with a real price from Collectr or PriceCharting appear here — a rung nobody has sold has no entry price to rank. Refresh prices on the cards you track to fill the mid grades in.</div>`;
-    dotsEl.innerHTML = '';
+    carousel.innerHTML = `<div class="home-empty">No card has a sold ${gradeName} price${budgetMsg}.<br><br>Only grades with a real price from Collectr or PriceCharting appear here — a rung nobody has sold has no entry price to rank. Refresh prices on the cards you track to fill the mid grades in.</div>`;
     return;
   }
 
-  carousel.innerHTML = top.map((item, i) => {
-    const { card, strat, todayGBP, yr5GBP, profitGBP, roi, risk, rawGBP, inWishlist } = item;
-    const imgUrl    = _hiresUrl(getCardImg(card));
-    const roiColor  = roi >= 100 ? '#34d399' : roi >= 50 ? '#e8b634' : roi >= 20 ? 'var(--text)' : 'var(--text-muted)';
-    const riskClass = risk === 'low' ? 'so-risk-low' : risk === 'high' ? 'so-risk-high' : 'so-risk-med';
-    const riskLabel = risk === 'low' ? 'Low risk' : risk === 'high' ? 'High risk' : 'Med risk';
-    const stratLbl  = stratKey === 'raw' ? 'Buy Raw' : `Buy ${gradeLabel}`;
-    const insight   = _buildStandoutKeyInsight(item, stratKey, gradeLabel);
-    return `<div class="so-card" data-so-i="${i}">
-      <div class="so-img-wrap">
-        ${imgUrl
-          ? `<img class="so-img" src="${esc(imgUrl)}" alt="" loading="lazy" decoding="async" onerror="_onImgError(this)">`
-          : '<div class="so-img" style="background:var(--bg-raised)"></div>'}
-        ${inWishlist ? `<span class="so-tag" style="background:rgba(253,121,168,0.2);color:#fd79a8">Wishlist</span>` : ''}
-      </div>
-      <div class="so-body">
-        <div class="so-name" title="${esc(card.n)}">${esc(card.n)}</div>
-        <div class="so-set">${esc(card.s || '')}${card.cn ? ' · #' + esc(card.cn) : ''}</div>
-        <div class="so-strat-row">
-          <div class="so-strat-allin">
-            <span class="so-strat-lbl">${stratLbl}</span>
-            <span class="so-strat-price">${fmtGBPDirect(todayGBP)}</span>
-          </div>
-          <div class="so-strat-roi" style="color:${roiColor}">+${Math.round(roi)}%</div>
-        </div>
-        <div class="so-strat-meta">
-          5yr target ${fmtGBPDirect(yr5GBP)} · profit ${profitGBP >= 0 ? '+' : ''}${fmtGBPDirect(profitGBP)}
-        </div>
-        <div class="so-key-insight">
-          <div class="so-key-insight-lbl"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"/></svg>Key Insight</div>
-          <div class="so-key-insight-txt">${esc(insight)}</div>
-        </div>
-        <div class="so-strat-badges">
-          <span class="so-risk-badge ${riskClass}">${riskLabel}</span>
-          ${rawGBP > 0 && stratKey !== 'raw' ? `<span class="so-raw-price">Raw ${fmtGBPDirect(rawGBP)}</span>` : ''}
-          ${_soGemBadge(card)}
-        </div>
-        <div class="so-actions">
-          <button class="so-btn-main" onclick="selectCard('${esc(card.i)}');go('predict')">View card</button>
-          ${!inWishlist
-            ? `<button class="so-btn-sec" onclick="toggleCardInWishlist('${esc(card.i)}')">+ Wishlist</button>`
-            : ''}
-        </div>
-      </div>
-    </div>`;
-  }).join('');
-
-  dotsEl.innerHTML = top.map((_, i) =>
-    `<div class="so-dot${i === 0 ? ' active' : ''}" data-dot="${i}"></div>`
-  ).join('');
-
-  if (!carousel.dataset.scrollBound) {
-    carousel.dataset.scrollBound = '1';
-    carousel.addEventListener('scroll', () => {
-      const w = (carousel.querySelector('.so-card')?.offsetWidth || 1) + 16;
-      const idx = Math.round(carousel.scrollLeft / w);
-      dotsEl.querySelectorAll('.so-dot').forEach((d, i) => d.classList.toggle('active', i === idx));
-    }, { passive: true });
-  }
-
-  // Wire grade toggle
-  const toggle = document.getElementById('soGradeToggle');
-  if (toggle && !toggle.dataset.bound) {
-    toggle.dataset.bound = '1';
-    toggle.addEventListener('click', e => {
-      const btn = e.target.closest('[data-grade]');
-      if (!btn) return;
-      _soGrade = btn.dataset.grade;
-      toggle.querySelectorAll('.sgt-btn').forEach(b => b.classList.toggle('active', b === btn));
-      // Re-render with the new grade's budget filter applied
-      renderStandouts();
-    });
-  }
+  carousel.innerHTML = _fitList(top.map(it => _finderRow(it.card, {
+    grade: stratKey, why: it.risk === 'low' ? 'Low risk' : it.risk === 'high' ? 'High risk' : 'Medium risk',
+    col: `+${Math.round(it.roi)}%`, colCap: '5 years', cls: 'is-up', gbp: it.todayGBP, cap: gradeName,
+  })), 226);
 }
 
-
-// ── AI Analysis page ───────────────────────────────────────────────────────────
-
-// Returns the current (or nearest upcoming) Budget month's remaining allowance.
-// Returns null if the budget tool has no target configured.
-function _getBudgetMonthRemaining() {
-  const data = _loadBudget();
-  if (!(data.target > 0)) return null;
-  const now = new Date();
-  const monthKey = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
-  const active = BUDGET_MONTHS.find(m => m.key === monthKey) || BUDGET_MONTHS[0];
-  const effs   = _computeEffectiveTargets(data);
-  const eff    = effs[active.key] || { target: data.target, rollover: 0 };
-  const md     = _budgetMonth(data, active.key);
-  const spent  = Math.max(0, (md.packs || 0) + (md.singles || 0) - (md.sold || 0));
-  return {
-    month:     active,
-    target:    eff.target,
-    spent,
-    remaining: Math.max(0, eff.target - spent),
-  };
-}
-
-let _aiaActiveTab = 'existing';
-let _aiaRanking = null;          // [{ id, buy_now, stars, reason }] — AI-ranked order, highest priority first
-let _aiaRankingLoading = false;
-let _aiaRankingError = null;
 
 // ── National Pokédex state ────────────────────────────────────────────────────
 let _pdxIndex = null;      // { nameByDex: Map<num,str>, cardsByDex: Map<num,card[]> }
@@ -28852,52 +24567,23 @@ let _pdxActiveDex = null;
 let _pdxDetailSort   = 'default'; // 'default' | 'price-asc' | 'price-desc'
 let _pdxDetailSearch = '';        // filter within detail — set name or collector number
 
-// ── Wishlist holds — persisted in pkm-aia-holds-v1, reset each calendar month ──
-function _aiaHoldsMonth() {
-  const n = new Date();
-  return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0');
-}
-function _aiaHoldsGet() {
-  try {
-    const all = JSON.parse(localStorage.getItem('pkm-aia-holds-v1') || '{}');
-    const m = _aiaHoldsMonth();
-    return Object.fromEntries(Object.entries(all).filter(([, v]) => v === m));
-  } catch { return {}; }
-}
-function _aiaHoldCard(cardId) {
-  try {
-    const all = JSON.parse(localStorage.getItem('pkm-aia-holds-v1') || '{}');
-    all[cardId] = _aiaHoldsMonth();
-    localStorage.setItem('pkm-aia-holds-v1', JSON.stringify(all));
-  } catch {}
-  renderAiAnalysisPage();
-}
-function _aiaUnholdCard(cardId) {
-  try {
-    const all = JSON.parse(localStorage.getItem('pkm-aia-holds-v1') || '{}');
-    delete all[cardId];
-    localStorage.setItem('pkm-aia-holds-v1', JSON.stringify(all));
-  } catch {}
-  renderAiAnalysisPage();
-}
-
-// Call the AI to rank wishlist+binder cards by priority and flag buy_now ones.
+// Ask the AI to put the watchlist in buying order. Runs only when tapped.
 async function _aiaFetchRanking(cards, monthRemain) {
   if (_aiaRankingLoading || !cards.length) return;
   _aiaRankingLoading = true;
   _aiaRankingError = null;
-  renderAiAnalysisPage();
+  _bdgBuys();
 
   // Cap cards sent to AI: budget-fits first (sorted cheapest→most expensive),
   // then fill remaining slots with aspirational over-budget picks, hard cap 60.
   const MAX_RANK = 60;
   const budget = monthRemain ?? Infinity;
-  const fits   = cards.filter(x => x.rawGBP <= budget).sort((a, b) => a.rawGBP - b.rawGBP);
-  const over   = cards.filter(x => x.rawGBP >  budget).sort((a, b) => a.rawGBP - b.rawGBP);
+  const fits   = cards.filter(x => x.price <= budget).sort((a, b) => a.price - b.price);
+  const over   = cards.filter(x => x.price >  budget).sort((a, b) => a.price - b.price);
   const ranked_input = [...fits, ...over].slice(0, MAX_RANK);
 
   const cardList = ranked_input.map(x =>
-    `ID:${x.card.i}|${x.card.n} (${x.card.s})|${fmtGBPDirect(x.rawGBP)} raw|${x.isBoth ? 'Wishlist+Binder' : x.isBinder ? 'Binder' : 'Wishlist'}`
+    `ID:${x.card.i}|${x.card.n} (${x.card.s})|${fmtGBPDirect(x.price)} ${_printTag(x.print)}${gradeLabel(x.grade)}${x.est ? ' (estimate)' : ''}|${x.target ? 'target ' + fmtGBPDirect(x.target) + ', ' + x.why : 'no target'}${x.move != null ? '|30 days ' + _signPct(x.move) : ''}`
   ).join('\n');
 
   const allSignals  = _marketIntel?.framework?.buy_signals || [];
@@ -28919,13 +24605,8 @@ async function _aiaFetchRanking(cards, monthRemain) {
     ? `Total monthly budget remaining: ${fmtGBPDirect(monthRemain)} for ALL purchases combined this month — not per card. Mark buy_now:true only for a curated selection whose COMBINED cost stays within this total. If the best card alone costs more than the budget, leave all as false.`
     : '';
 
-  const prioritySpecies = [];
-  const priorityCtx = prioritySpecies.length
-    ? `\n\nUser binder priority species (boost these): ${prioritySpecies.join(', ')}. Cards featuring these Pokémon should be ranked higher and given stars:3 where fundamentals support it.`
-    : '';
-
   const systemPrompt = `You are a Pokémon TCG investment analyst. Rank the provided cards by purchase priority. Set buy_now:true only for cards worth buying this month given the budget. Every card MUST have: "reason" (one sentence, max 12 words explaining the decision) and "stars" (1–3 integer: 3=standout high-conviction buy, 2=solid pick, 1=watchlist/wait). Respond ONLY with a JSON array, no prose, no markdown. Format: [{"id":"...","buy_now":true,"stars":3,"reason":"scarce holo, PSA 10 pop low, prices rising"},...]. Rank highest priority first.`;
-  const userPrompt   = `${budgetCtx}\n\nCards:\n${cardList}\n\nMarket signals: ${intelCtx || 'Use general TCG knowledge.'}${jpCtx}${priorityCtx}\n\nJSON array only:`;
+  const userPrompt   = `${budgetCtx}\n\nCards:\n${cardList}\n\nMarket signals: ${intelCtx || 'Use general TCG knowledge.'}${jpCtx}\n\nJSON array only:`;
 
   let full = '';
   try {
@@ -28944,7 +24625,7 @@ async function _aiaFetchRanking(cards, monthRemain) {
             if (start !== -1 && end > start) clean = clean.slice(start, end + 1);
             _aiaRanking = JSON.parse(clean);
             resolve();
-          } catch { reject(new Error(`Could not parse AI response: "${full.slice(0, 120)}"`)); }
+          } catch { reject(new Error(`The ranking came back unreadable. Try again.`)); }
         },
         onError: e => reject(new Error(e)),
       });
@@ -28953,362 +24634,9 @@ async function _aiaFetchRanking(cards, monthRemain) {
     _aiaRankingError = String(e.message || e);
   }
   _aiaRankingLoading = false;
-  _aiaActiveTab = 'wishlist';
-  renderAiAnalysisPage();
+  _bdgBuys();
 }
 
-function renderAiAnalysisPage() {
-  const body = document.getElementById('aiAnalysisBody');
-  if (!body) return;
-
-  const pCards = portfolio
-    .map(p => ({ card: getCardById(p.id), pd: getCachedPrice(p.id), p }))
-    .filter(x => x.card);
-  const wCards = wishlist
-    .map(w => ({ card: getCardById(w.id), pd: getCachedPrice(w.id), w }))
-    .filter(x => x.card);
-  const _bCardsRaw = [];
-
-  // Language filter: group EN/JP counterparts, keep the better-value one per generation rule.
-  // Gen 1–2 (dex ≤251): prefer JP if price is lower. Gen 3+ (dex ≥252): prefer EN unless JP
-  // is >20% cheaper.
-  const _bcGroups = new Map();
-  _bCardsRaw.forEach(x => {
-    const key = counterpartByCard.get(x.card.i) || x.card.i;
-    if (!_bcGroups.has(key)) _bcGroups.set(key, []);
-    _bcGroups.get(key).push(x);
-  });
-  const bCards = [];
-  _bcGroups.forEach(group => {
-    if (group.length === 1) { bCards.push(group[0]); return; }
-    const en = group.find(x => x.card.lang !== 'JP');
-    const jp = group.find(x => x.card.lang === 'JP');
-    if (!en || !jp) { bCards.push(group[0]); return; }
-    const dex = dexNumOf(en.card.n || jp.card.n);
-    const enGBP = en.pd ? usdToGbp(en.pd.pcUngraded || 0) : 0;
-    const jpGBP = jp.pd ? usdToGbp(jp.pd.pcUngraded || 0) : 0;
-    const isEarlyGen = dex != null && dex <= 251;
-    let winner;
-    if (isEarlyGen) {
-      // Gen 1 & 2: JP if it's cheaper or EN has no price
-      winner = (jpGBP > 0 && (enGBP <= 0 || jpGBP <= enGBP)) ? jp : en;
-    } else {
-      // Gen 3+: EN unless JP is >20% cheaper
-      winner = (jpGBP > 0 && enGBP > 0 && jpGBP < enGBP * 0.80) ? jp : en;
-    }
-    bCards.push(winner);
-  });
-
-  if (pCards.length === 0 && wCards.length === 0 && bCards.length === 0) {
-    body.innerHTML = '<div class="aia-empty">Add cards to your collection or wishlist to generate analysis.</div>';
-    return;
-  }
-
-  // Kick off batch price fetch for any cards missing from cache
-  const _allCards = [...pCards.map(x => x.card), ...wCards.map(x => x.card), ...bCards.map(x => x.card)];
-  const _needPrices = _allCards.filter(c => c && !getCachedPrice(c.i) && !_batchFetchAttempted.has(c.i));
-  if (_needPrices.length) {
-    fetchBatchPrices(_needPrices).then(fetched => {
-      if (Object.keys(fetched).length) renderAiAnalysisPage();
-    }).catch(() => {});
-  }
-
-  // Computed values
-  const totalRaw    = pCards.reduce((s, x) => s + usdToGbp(x.pd?.pcUngraded || 0), 0);
-  const withPrices  = pCards.filter(x => (x.pd?.pcUngraded || 0) > 0).length;
-  const budget      = getMaxBudgetGBP();
-
-  const gradingOps = pCards
-    .filter(x => x.pd?.pcPsa10 > 0 && x.pd?.pcUngraded > 0)
-    .map(x => ({ ...x, mult: x.pd.pcPsa10 / x.pd.pcUngraded }))
-    .sort((a, b) => b.mult - a.mult)
-    .slice(0, 8);
-
-  const collByValue = pCards
-    .filter(x => (x.pd?.pcUngraded || 0) > 0)
-    .map(x => ({ ...x, rawGBP: usdToGbp(x.pd.pcUngraded) }))
-    .sort((a, b) => b.rawGBP - a.rawGBP)
-    .slice(0, 8);
-
-  // Deduplicate: if a card is in both wishlist and binder, show once with combined tag
-  const _wSeenIds = new Map(); // cardId → index in merged array
-  const _wMerged = [];
-  [...wCards, ...bCards]
-    .filter(x => x.pd?.pcUngraded > 0)
-    .map(x => ({ ...x, rawGBP: usdToGbp(x.pd.pcUngraded) }))
-    .forEach(x => {
-      const id = x.card.i;
-      if (_wSeenIds.has(id)) {
-        _wMerged[_wSeenIds.get(id)].isBoth = true; // already added from wishlist, mark as both
-      } else {
-        _wSeenIds.set(id, _wMerged.length);
-        _wMerged.push(x);
-      }
-    });
-  const wSorted = _wMerged.sort((a, b) => a.rawGBP - b.rawGBP);
-  const wWithin  = wSorted.filter(x => budget >= 99999 || x.rawGBP <= budget);
-  const wOver    = wSorted.filter(x => budget < 99999 && x.rawGBP > budget);
-  const wTotalCost = wWithin.reduce((s, x) => s + x.rawGBP, 0);
-  const wDupeCount  = wSorted.filter(x => x.isBoth).length;
-  const wTotalCount = wSorted.length;
-
-  // Card row helper — tag is an optional pill appended to the set line (e.g. 'Binder')
-  const _aiaItem = (card, rightTop, rightSub, tag = '', holdAction = null) => {
-    const img = _hiresUrl(getCardImg(card));
-    const holdBtn = holdAction === 'hold'
-      ? `<button class="aia-hold-btn" onclick="event.stopPropagation();_aiaHoldCard('${esc(card.i)}')">Hold</button>`
-      : holdAction === 'unhold'
-        ? `<button class="aia-hold-btn aia-unhold-btn" onclick="event.stopPropagation();_aiaUnholdCard('${esc(card.i)}')">Unhold</button>`
-        : '';
-    return `<div class="aia-item${holdAction === 'unhold' ? ' aia-held' : ''}" onclick="selectCard('${esc(card.i)}');go('predict')">
-      ${img ? `<img class="aia-item-img" src="${esc(img)}" alt="" loading="lazy" decoding="async" onerror="_onImgError(this)">` : '<div class="aia-item-img"></div>'}
-      <div class="aia-item-body">
-        <div class="aia-item-name">${esc(card.n)}</div>
-        <div class="aia-item-sub">${esc(card.s || '')}${tag ? `<span class="aia-item-tag">${esc(tag)}</span>` : ''}${holdAction === 'unhold' ? '<span class="aia-item-tag aia-tag-held">Held</span>' : ''}</div>
-      </div>
-      <div class="aia-ranked-right">
-        <div class="aia-item-val">${rightTop}</div>
-        <div class="aia-item-sub2">${rightSub}</div>
-        ${holdBtn}
-      </div>
-    </div>`;
-  };
-
-  // ── Tab: Existing ──────────────────────────────────────────────────────────
-  const existingHTML = `
-    <div class="aia-stats-grid">
-      <div class="aia-stat">
-        <div class="aia-stat-lbl">Cards</div>
-        <div class="aia-stat-val">${pCards.length}</div>
-        <div class="aia-stat-sub">${withPrices} with prices</div>
-      </div>
-      <div class="aia-stat">
-        <div class="aia-stat-lbl">Portfolio</div>
-        <div class="aia-stat-val">${totalRaw > 0 ? fmtGBPDirect(totalRaw) : '—'}</div>
-        <div class="aia-stat-sub">raw market total</div>
-      </div>
-      <div class="aia-stat">
-        <div class="aia-stat-lbl">Grade ops</div>
-        <div class="aia-stat-val">${gradingOps.length}</div>
-        <div class="aia-stat-sub">PSA 10 premium ≥2×</div>
-      </div>
-    </div>
-    ${gradingOps.length ? `<div class="aia-section">
-      <div class="aia-section-hd">Grading Opportunities · PSA 10 Premium</div>
-      ${gradingOps.map(x => _aiaItem(x.card,
-        x.mult.toFixed(1) + '×',
-        fmtGBPDirect(usdToGbp(x.pd.pcUngraded)) + ' → ' + fmtGBPDirect(usdToGbp(x.pd.pcPsa10))
-      )).join('')}
-    </div>` : '<div class="aia-empty-tab">No grading opportunities yet — prices load as you browse your collection.</div>'}
-    ${collByValue.length ? `<div class="aia-section">
-      <div class="aia-section-hd">Most Valuable · Raw Price</div>
-      ${collByValue.map(x => _aiaItem(x.card,
-        fmtGBPDirect(x.rawGBP),
-        x.pd?.pcPsa10 > 0 ? 'PSA 10 ' + fmtGBPDirect(usdToGbp(x.pd.pcPsa10)) : 'raw'
-      )).join('')}
-    </div>` : ''}`;
-
-  // Card row for ranked view — individual ring border, reason line
-  const _aiaRankedCard = (card, price, tag, buyNow, reason, held, stars) => {
-    const img = _hiresUrl(getCardImg(card));
-    const showRing = buyNow && !held;
-    const s = stars >= 1 && stars <= 3 ? stars : 0;
-    const starsHtml = s ? `<div class="aia-stars aia-stars-${s}">${'★'.repeat(s)}${'☆'.repeat(3 - s)}</div>` : '';
-    return `<div class="aia-ranked-card${showRing ? ' aia-buynow' : ''}${held ? ' aia-held' : ''}${s === 3 ? ' aia-standout' : ''}" onclick="selectCard('${esc(card.i)}');go('predict')">
-      ${img ? `<img class="aia-item-img" src="${esc(img)}" alt="" loading="lazy" decoding="async" onerror="_onImgError(this)">` : '<div class="aia-item-img"></div>'}
-      <div class="aia-item-body">
-        <div class="aia-item-name">${esc(card.n)}</div>
-        <div class="aia-item-sub">${esc(card.s || '')}${tag ? `<span class="aia-item-tag">${esc(tag)}</span>` : ''}${showRing ? '<span class="aia-item-tag aia-tag-buy">Buy now</span>' : ''}${held ? '<span class="aia-item-tag aia-tag-held">Held</span>' : ''}</div>
-        ${reason ? `<div class="aia-item-reason">${esc(reason)}</div>` : ''}
-      </div>
-      <div class="aia-ranked-right">
-        ${starsHtml}
-        <div class="aia-item-val">${price}</div>
-        <div class="aia-item-sub2">raw</div>
-        ${buyNow ? (held
-          ? `<button class="aia-hold-btn aia-unhold-btn" onclick="event.stopPropagation();_aiaUnholdCard('${esc(card.i)}')">Unhold</button>`
-          : `<button class="aia-hold-btn" onclick="event.stopPropagation();_aiaHoldCard('${esc(card.i)}')">Hold</button>`)
-          : ''}
-      </div>
-    </div>`;
-  };
-
-  // ── Tab: Wishlist ──────────────────────────────────────────────────────────
-  const holds        = _aiaHoldsGet();
-  const isHeld       = id => !!holds[id];
-  const bdgMonth     = _getBudgetMonthRemaining();
-  const monthRemain  = bdgMonth ? bdgMonth.remaining : null;
-  const monthLabel   = bdgMonth ? bdgMonth.month.label : null;
-
-  // If a monthly budget exists, split by monthly remaining; else fall back to per-card budget
-  // Greedy cumulative split: pick highest-value cards first until budget is exhausted
-  // Held cards are excluded from "buy this month" regardless of budget
-  const wFitsMonth = [];
-  const wSaveForLater = [];
-  if (monthRemain != null) {
-    let spent = 0;
-    [...wSorted].sort((a, b) => b.rawGBP - a.rawGBP).forEach(x => {
-      if (!isHeld(x.card.i) && spent + x.rawGBP <= monthRemain) { wFitsMonth.push(x); spent += x.rawGBP; }
-      else { wSaveForLater.push(x); }
-    });
-  }
-
-  const wishlistHTML = `
-    <div class="aia-stats-grid">
-      <div class="aia-stat">
-        <div class="aia-stat-lbl">Wishlist + Binder</div>
-        <div class="aia-stat-val">${wTotalCount}</div>
-        <div class="aia-stat-sub">${wCards.length} wishlist · ${bCards.length} binder${wDupeCount ? ` · ${wDupeCount} overlap` : ''}</div>
-      </div>
-      <div class="aia-stat">
-        <div class="aia-stat-lbl">${monthLabel ? monthLabel + ' remaining' : 'Budget total'}</div>
-        <div class="aia-stat-val">${monthRemain != null ? fmtGBPDirect(monthRemain) : (wTotalCost > 0 ? fmtGBPDirect(wTotalCost) : '—')}</div>
-        <div class="aia-stat-sub">${bdgMonth ? 'of £' + Math.round(bdgMonth.target) + ' target · £' + Math.round(bdgMonth.spent) + ' spent' : (budget < 99999 ? 'max £' + budget + ' each' : 'set a budget below')}</div>
-      </div>
-    </div>
-    ${(() => {
-      if (wSorted.length === 0) return '<div class="aia-empty-tab">No wishlist cards with prices yet — prices load as you browse.</div>';
-
-      // Rank button row
-      const rankRow = `<div class="aia-rank-row">
-        ${_aiaRankingLoading
-          ? '<button class="aia-rank-btn" disabled>Analysing…</button>'
-          : _aiaRanking
-            ? `<span class="aia-rank-done">✦ Ranked by AI</span><button class="aia-rank-re" id="aiaReRankBtn">Re-rank</button>`
-            : `<button class="aia-rank-btn" id="aiaRankBtn">✦ Rank with AI</button>`}
-        ${_aiaRankingError ? `<div class="aia-rank-err">${esc(_aiaRankingError)}</div>` : ''}
-      </div>`;
-
-      // Ranked view
-      if (_aiaRanking && !_aiaRankingLoading) {
-        const rankMap = new Map(_aiaRanking.map((r, i) => [r.id, { ...r, rank: i }]));
-        const ranked  = [...wSorted].sort((a, b) =>
-          (rankMap.get(a.card.i)?.rank ?? 999) - (rankMap.get(b.card.i)?.rank ?? 999)
-        );
-        return rankRow + `<div class="aia-ranked-list">
-          ${ranked.map(x => {
-            const rk = rankMap.get(x.card.i) || {};
-            return _aiaRankedCard(x.card, fmtGBPDirect(x.rawGBP), x.isBoth ? 'Wishlist + Binder' : x.isBinder ? 'Binder' : '', !!rk.buy_now, rk.reason || '', isHeld(x.card.i), rk.stars || 0);
-          }).join('')}
-        </div>`;
-      }
-
-      // Budget-split view (default)
-      const _tag = x => x.isBoth ? 'Wishlist + Binder' : x.isBinder ? 'Binder' : '';
-      const wFitsTotal = wFitsMonth.reduce((s, x) => s + x.rawGBP, 0);
-      return rankRow + (monthRemain != null
-        ? [
-            wFitsMonth.length ? `<div class="aia-section">
-              <div class="aia-section-hd"><span>Buy this month<button class="aia-refresh-btn" onclick="event.stopPropagation();renderAiAnalysisPage()" title="Refresh">↻</button></span><span class="aia-section-total">${fmtGBPDirect(wFitsTotal)} total · ${(() => { const leftAfter = bdgMonth ? Math.max(0, bdgMonth.target - bdgMonth.spent - wFitsTotal) : Math.max(0, monthRemain - wFitsTotal); return leftAfter < 0.01 ? '<span class="aia-total-zero">fully committed</span>' : `<span>${fmtGBPDirect(leftAfter)} left</span>`; })()}</span></div>
-              ${wFitsMonth.map(x => _aiaItem(x.card, fmtGBPDirect(x.rawGBP), 'raw', _tag(x), 'hold')).join('')}
-            </div>` : `<div class="aia-empty-tab">No cards fit within ${fmtGBPDirect(monthRemain)} remaining this month.</div>`,
-            wSaveForLater.length ? `<div class="aia-section">
-              <div class="aia-section-hd">Save for later · over monthly remaining</div>
-              ${wSaveForLater.map(x => _aiaItem(x.card, fmtGBPDirect(x.rawGBP), 'raw', _tag(x), isHeld(x.card.i) ? 'unhold' : null)).join('')}
-            </div>` : '',
-          ].join('')
-        : [
-            wWithin.length ? `<div class="aia-section">
-              <div class="aia-section-hd">Within Budget${budget < 99999 ? ' · Under £' + budget : ''}</div>
-              ${wWithin.map(x => _aiaItem(x.card, fmtGBPDirect(x.rawGBP), 'raw', _tag(x), 'hold')).join('')}
-            </div>` : '',
-            wOver.length ? `<div class="aia-section">
-              <div class="aia-section-hd">Over Budget</div>
-              ${wOver.map(x => _aiaItem(x.card, fmtGBPDirect(x.rawGBP), 'raw', _tag(x), isHeld(x.card.i) ? 'unhold' : null)).join('')}
-            </div>` : '',
-          ].join(''));
-    })()}`;
-
-  // ── Tab: Recommendations ───────────────────────────────────────────────────
-  const recoHTML = `
-    <div class="aia-cta-row">
-      <button class="aia-cta-btn" id="aiaDeepDiveBtn">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l1.09 3.26L16.5 6.5l-3.26 1.09L12 11l-1.09-3.26L7.5 6.5l3.26-1.09z"/><path d="M19 14l.73 2.18L22 17l-2.18.73L19 20l-.73-2.18L16 17l2.18-.73z"/></svg>
-        Full Portfolio Deep Dive
-      </button>
-    </div>
-    <div class="aia-reco-chips">
-      <button class="aia-chip" id="aiaChipGrade">Best cards to grade?</button>
-      <button class="aia-chip" id="aiaChipSell">Anything to sell?</button>
-      <button class="aia-chip" id="aiaChipBuy">What should I buy next?</button>
-      <button class="aia-chip" id="aiaChipHold">Hold vs flip?</button>
-    </div>`;
-
-  // ── Assemble ───────────────────────────────────────────────────────────────
-  const loadingHTML = _needPrices.length
-    ? `<div class="aia-loading-notice">Fetching prices for ${_needPrices.length} card${_needPrices.length === 1 ? '' : 's'}…</div>`
-    : '';
-
-  const _cap = s => s.charAt(0).toUpperCase() + s.slice(1);
-  const _tabs = ['existing', 'wishlist', 'recommendations'];
-  const _labels = { existing: 'Existing', wishlist: 'Wishlist', recommendations: 'Recommendations' };
-
-  body.innerHTML = loadingHTML + `
-    <div class="aia-tab-row">
-      ${_tabs.map(t => `<button class="aia-tab${t === _aiaActiveTab ? ' aia-tab-active' : ''}" data-aia-tab="${t}">${_labels[t]}</button>`).join('')}
-    </div>
-    <div id="aiaPanelExisting"       class="aia-tab-panel${_aiaActiveTab === 'existing'       ? '' : ' aia-panel-hidden'}">${existingHTML}</div>
-    <div id="aiaPanelWishlist"       class="aia-tab-panel${_aiaActiveTab === 'wishlist'       ? '' : ' aia-panel-hidden'}">${wishlistHTML}</div>
-    <div id="aiaPanelRecommendations" class="aia-tab-panel${_aiaActiveTab === 'recommendations' ? '' : ' aia-panel-hidden'}">${recoHTML}</div>`;
-
-  // Tab switching
-  body.querySelectorAll('[data-aia-tab]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      _aiaActiveTab = btn.dataset.aiaTab;
-      body.querySelectorAll('.aia-tab').forEach(b => b.classList.toggle('aia-tab-active', b === btn));
-      body.querySelectorAll('.aia-tab-panel').forEach(p =>
-        p.classList.toggle('aia-panel-hidden', p.id !== 'aiaPanel' + _cap(_aiaActiveTab))
-      );
-    });
-  });
-
-  // Rank with AI buttons
-  document.getElementById('aiaRankBtn')?.addEventListener('click', () => {
-    _aiaRanking = null;
-    _aiaFetchRanking(wSorted, monthRemain != null ? monthRemain : null);
-  });
-  document.getElementById('aiaReRankBtn')?.addEventListener('click', () => {
-    _aiaRanking = null;
-    _aiaFetchRanking(wSorted, monthRemain != null ? monthRemain : null);
-  });
-
-  // CTA: full deep dive
-  document.getElementById('aiaDeepDiveBtn')?.addEventListener('click', () => {
-    const topG  = gradingOps.slice(0, 3).map(x => `${x.card.n} (${x.mult.toFixed(1)}× PSA premium)`).join(', ');
-    const topW  = wWithin.slice(0, 3).map(x => `${x.card.n} at ${fmtGBPDirect(x.rawGBP)}`).join(', ');
-    const prompt = [
-      `Strategic portfolio analysis.`,
-      `Collection: ${pCards.length} cards, raw value ~${fmtGBPDirect(totalRaw)}.`,
-      gradingOps.length ? `Top grading opportunities: ${topG}.` : '',
-      wWithin.length   ? `Top wishlist targets: ${topW}.` : '',
-      `Give me: (1) top 3 grading decisions with reasoning, (2) any cards to consider selling, (3) one tactical move for the next 30 days.`,
-    ].filter(Boolean).join(' ');
-    go('know');
-    setTimeout(() => { try { aiSubmit(prompt); } catch(e) {} }, 350);
-  });
-
-  // Quick-ask chips
-  document.getElementById('aiaChipGrade')?.addEventListener('click', () => {
-    const cards = gradingOps.slice(0, 5).map(x => `${x.card.n} (${x.mult.toFixed(1)}× PSA premium, raw ${fmtGBPDirect(usdToGbp(x.pd.pcUngraded))})`).join('; ');
-    go('know');
-    setTimeout(() => { try { aiSubmit(`Which of my collection cards are worth grading right now? ${cards || 'Review my collection.'} Consider grading fees, realistic PSA grade, and whether the PSA 10 premium justifies the cost.`); } catch(e) {} }, 350);
-  });
-  document.getElementById('aiaChipSell')?.addEventListener('click', () => {
-    const cards = collByValue.slice(0, 5).map(x => `${x.card.n} (raw ${fmtGBPDirect(x.rawGBP)}${x.pd?.pcPsa10 ? ', PSA 10 ' + fmtGBPDirect(usdToGbp(x.pd.pcPsa10)) : ''})`).join('; ');
-    go('know');
-    setTimeout(() => { try { aiSubmit(`Should I sell any of these cards from my collection? ${cards || 'Review my collection.'} Consider market momentum, whether prices are near highs, and whether proceeds could be better deployed elsewhere.`); } catch(e) {} }, 350);
-  });
-  document.getElementById('aiaChipBuy')?.addEventListener('click', () => {
-    const wish = wWithin.slice(0, 5).map(x => `${x.card.n} at ${fmtGBPDirect(x.rawGBP)}`).join('; ');
-    go('know');
-    setTimeout(() => { try { aiSubmit(`What should I buy next for my collection? Wishlist within budget: ${wish || 'none set — suggest based on market trends.'}. Top pick and whether now is a good entry point.`); } catch(e) {} }, 350);
-  });
-  document.getElementById('aiaChipHold')?.addEventListener('click', () => {
-    const cards = collByValue.slice(0, 5).map(x => `${x.card.n} (raw ${fmtGBPDirect(x.rawGBP)})`).join('; ');
-    go('know');
-    setTimeout(() => { try { aiSubmit(`Hold vs flip verdict for my top collection cards: ${cards || 'review my collection.'}. Give a clear hold or flip call for each with brief reasoning.`); } catch(e) {} }, 350);
-  });
-}
 
 // ── PokeKnow page helpers ─────────────────────────────────────────────────────
 
@@ -29886,53 +25214,6 @@ Be specific with GBP numbers. No filler. No preamble.`;
 
 // ---- Market Brief banner ----
 
-function _setupMarketBrief() {
-  const dateEl     = document.getElementById('marketBriefDate');
-  const headlineEl = document.getElementById('marketBriefHeadline');
-  const indexEl    = document.getElementById('marketBriefIndex');
-  if (!dateEl) return;
-
-  const now = new Date();
-  const dateStr = now.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-  dateEl.textContent = dateStr;
-
-  // Populate after data loads
-  function _populate() {
-    if (!cardData?.cards?.length) return;
-    // Find the highest-signal card from recommendations cache or scan a sample
-    let topCard = null, topScore = -99;
-    const maxBudget = getMaxBudgetGBP();
-    const sample = cardData.cards.slice(0, 3000);
-    for (const card of sample) {
-      try {
-        if (maxBudget < BUDGET_DEFAULT && usdToGbp(getCurrentPrice(card) || 0) > maxBudget) continue;
-        const s = _wtbCardSignal(card);
-        if (s && (s.signal === 'STRONG BUY' || s.signal === 'BUY') && s.score > topScore) {
-          topScore = s.score;
-          topCard  = card;
-        }
-      } catch (_) {}
-    }
-    if (!topCard) { headlineEl.textContent = 'Explore today\'s top signals in PokeKnow'; return; }
-
-    const setName = setsData?.[topCard.sc]?.name || topCard.sc || '';
-    const sig     = _wtbCardSignal(topCard);
-    const rawGBP  = usdToGbp(getCurrentPrice(topCard) || 0);
-    const priceTxt = rawGBP > 0 ? ' · ' + fmtGBPDirect(rawGBP) : '';
-    headlineEl.textContent = topCard.n + (setName ? ', ' + setName : '') + priceTxt;
-
-    const sigLabel = sig?.signal || 'BUY';
-    const sigScore = sig?.score ?? 0;
-    const arrow = sigScore > 0 ? '↑' : '↓';
-    indexEl.textContent = arrow + ' ' + sigLabel + ' · Signal score +' + sigScore;
-    if (indexEl) indexEl.style.color = sigLabel === 'STRONG BUY' ? 'var(--green,#00b67a)' : 'var(--accent,#f01478)';
-  }
-
-  // Try immediately, then after short delay for data load
-  _populate();
-  setTimeout(_populate, 2000);
-}
-
 // ══════════════════════════════════════════════════════════════════════════════
 // National Pokédex page
 // ══════════════════════════════════════════════════════════════════════════════
@@ -30004,13 +25285,13 @@ function _renderPdxGridView(body) {
   body.innerHTML = `
     <div class="pdx-filter-bar">
       <select class="pdx-lang-select" id="pdxLangSelect">
-        <option value="all">All Languages</option>
+        <option value="all">All languages</option>
         <option value="EN">English</option>
         <option value="JP">Japanese</option>
         <option value="CN">Chinese</option>
         <option value="KR">Korean</option>
       </select>
-      <input type="search" class="pdx-search" id="pdxSearch" placeholder="Search Pokémon…" autocomplete="off">
+      <input type="search" class="pdx-search" id="pdxSearch" placeholder="Name or number" autocomplete="off">
     </div>
     <div id="pdxGrid" class="pdx-grid"></div>
   `;
@@ -30040,7 +25321,7 @@ function _paintPdxGrid(idx) {
     const allCards  = idx.cardsByDex.get(num) || [];
     const langCards = _pdxLangFilter === 'all' ? allCards
                     : allCards.filter(c => (c.lang || 'EN') === _pdxLangFilter);
-    const countLabel = langCards.length > 0 ? `<span class="pdx-count">${langCards.length}</span>` : '';
+    const countLabel = langCards.length > 0 ? `<span class="pdx-count">${langCards.length} card${langCards.length === 1 ? '' : 's'}</span>` : '';
     const dimmed     = allCards.length > 0 && langCards.length === 0 ? ' pdx-no-cards' : '';
     const noCards    = allCards.length === 0 ? ' pdx-no-cards' : '';
 
@@ -30087,56 +25368,30 @@ function _renderPdxDetail(body) {
     return la !== lb ? la - lb : (a.n || '').localeCompare(b.n || '');
   });
 
-  const owned = new Set((JSON.parse(localStorage.getItem('pkm-portfolio') || '[]')).map(b => b.id));
 
   // Language tab buttons — only show languages that have cards
   const presentLangs = [...new Set(sorted.map(c => c.lang || 'EN'))];
   const tabsHtml = ['all', ...presentLangs].map(l => {
     const cnt = l === 'all' ? sorted.length : sorted.filter(c => (c.lang || 'EN') === l).length;
     const isActive = _pdxDetailLang === l;
-    return `<button class="pdx-tab${isActive ? ' active' : ''}" data-lang="${l}">${l === 'all' ? 'All' : l}<span class="pdx-tab-cnt">${cnt}</span></button>`;
+    return `<button type="button" class="chip pdx-tab${isActive ? ' is-on' : ''}" data-lang="${l}">${l === 'all' ? 'All' : l} ${cnt}</button>`;
   }).join('');
 
   body.innerHTML = `
-    <div class="pdx-back-bar">
-      <button class="pdx-back-btn" id="pdxBackBtn" type="button">← Back</button>
-      <span class="pdx-back-crumb">${name}</span>
-    </div>
-    <div class="pdx-detail-hdr">
-      <img class="pdx-detail-sprite" src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${dexNum}.png" alt="${name}" onerror="this.style.display='none'">
-      <div class="pdx-detail-info">
-        <span class="pdx-detail-num">#${String(dexNum).padStart(3,'0')}</span>
-        <h3 class="pdx-detail-name">${name}</h3>
-        <span class="pdx-detail-total">${sorted.length} card${sorted.length !== 1 ? 's' : ''}</span>
-      </div>
-      <button class="pdx-img-refresh-btn" id="pdxImgRefreshBtn" type="button" title="Refresh card images" aria-label="Refresh card images">↻</button>
-    </div>
-    <div class="pdx-detail-search-wrap">
-      <input class="pdx-detail-search" id="pdxDetailSearch" type="search" placeholder="Search by set name or card number…" value="${_pdxDetailSearch}" autocomplete="off" spellcheck="false">
-    </div>
+    <div class="pdx-hd"><button class="pg-btn pg-btn-icon" id="pdxBackBtn" type="button" aria-label="Back to all Pokémon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${dexNum}.png" alt="" onerror="this.style.display='none'">
+      <h2>${name}</h2><span>#${dexNum}</span></div>
+    <input class="pdx-search" id="pdxDetailSearch" type="search" placeholder="Set or card number" value="${esc(_pdxDetailSearch)}" autocomplete="off" spellcheck="false">
     <div class="pdx-detail-controls">
-      <div class="pdx-tabs" id="pdxDetailTabs">${tabsHtml}</div>
+      <div class="chips" id="pdxDetailTabs">${tabsHtml}</div>
       <select class="pdx-sort-select" id="pdxSortSelect" aria-label="Sort cards">
-        <option value="default"${_pdxDetailSort === 'default' ? ' selected' : ''}>Default order</option>
-        <option value="price-desc"${_pdxDetailSort === 'price-desc' ? ' selected' : ''}>Price: high → low</option>
-        <option value="price-asc"${_pdxDetailSort === 'price-asc' ? ' selected' : ''}>Price: low → high</option>
+        <option value="default"${_pdxDetailSort === 'default' ? ' selected' : ''}>By language</option>
+        <option value="price-desc"${_pdxDetailSort === 'price-desc' ? ' selected' : ''}>Dearest first</option>
+        <option value="price-asc"${_pdxDetailSort === 'price-asc' ? ' selected' : ''}>Cheapest first</option>
       </select>
     </div>
     <div class="pdx-cards-list" id="pdxCardsList"></div>
   `;
-
-  document.getElementById('pdxImgRefreshBtn')?.addEventListener('click', () => {
-    const ts = Date.now();
-    document.querySelectorAll('.pdx-card-thumb').forEach(img => {
-      if (!img.src) return;
-      img.style.opacity = '1';
-      try {
-        const u = new URL(img.src);
-        u.searchParams.set('t', ts);
-        img.src = u.href;
-      } catch (_) {}
-    });
-  });
 
   document.getElementById('pdxBackBtn')?.addEventListener('click', () => {
     _pdxView = 'grid';
@@ -30151,75 +25406,22 @@ function _renderPdxDetail(body) {
     if (!tab) return;
     _pdxDetailLang = tab.dataset.lang;
     document.querySelectorAll('#pdxDetailTabs .pdx-tab').forEach(t => {
-      t.classList.toggle('active', t.dataset.lang === _pdxDetailLang);
+      t.classList.toggle('is-on', t.dataset.lang === _pdxDetailLang);
     });
-    _paintPdxCards(sorted, owned);
+    _paintPdxCards(sorted);
   });
 
   document.getElementById('pdxSortSelect')?.addEventListener('change', (e) => {
     _pdxDetailSort = e.target.value;
-    _paintPdxCards(sorted, owned);
+    _paintPdxCards(sorted);
   });
 
   document.getElementById('pdxDetailSearch')?.addEventListener('input', (e) => {
     _pdxDetailSearch = e.target.value;
-    _paintPdxCards(sorted, owned);
+    _paintPdxCards(sorted);
   });
 
-  _paintPdxCards(sorted, owned);
-}
-
-function _pdxShowPopout(cardId) {
-  const card = cardData.cards.find(c => c.i === cardId);
-  if (!card) return;
-
-  document.getElementById('pdxPopout')?.remove();
-
-  const setName  = setsData?.[card.sc]?.name || card.sc || '';
-  const priceUSD = getCurrentPrice(card) || 0;
-  const priceStr = priceUSD > 0.01 ? fmtGBP(priceUSD) : '';
-  const lang     = card.lang || 'EN';
-  const jpName   = card.nj ? `<div class="pdx-pop-jp">${card.nj}</div>` : '';
-  const isJP        = lang === 'JP';
-  const imgCN       = _pdxImgCN(card);
-  const imgSrc      = isJP ? getCardImg(card)
-                    : setUsesScrydex(card.sc) ? scrydexCardImg(card, 'large')
-                    : `https://images.pokemontcg.io/${card.sc}/${imgCN}_hires.png`;
-  const imgFallback = setUsesScrydex(card.sc) ? scrydexCardImg(card, 'small')
-                    : `https://images.pokemontcg.io/${card.sc}/${imgCN}.png`;
-  const imgEl = isJP
-    ? `<img class="pdx-pop-img" src="${imgSrc}" alt="${card.n}" onerror="this.style.display='none'">`
-    : `<img class="pdx-pop-img" src="${imgSrc}" alt="${card.n}" onerror="if(this.src.includes('_hires')){this.onerror=function(){this.style.display='none'};this.src='${imgFallback}';}else{this.style.display='none';}">`;
-
-  const overlay = document.createElement('div');
-  overlay.id = 'pdxPopout';
-  overlay.className = 'pdx-pop-overlay';
-  overlay.innerHTML = `
-    <div class="pdx-pop-modal">
-      <button class="pdx-pop-close" type="button" aria-label="Close">✕</button>
-      ${imgEl}
-      <div class="pdx-pop-body">
-        <span class="pdx-card-lang pdx-lang-${lang.toLowerCase()} pdx-pop-lang">${lang}</span>
-        <div class="pdx-pop-name">${card.n}</div>
-        ${jpName}
-        <div class="pdx-pop-meta">${setName}</div>
-        ${priceStr ? `<div class="pdx-pop-price">${priceStr}</div>` : ''}
-        <button class="pdx-pop-open" data-id="${cardId}" type="button">Open full card →</button>
-      </div>
-    </div>
-  `;
-
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay || e.target.closest('.pdx-pop-close')) {
-      overlay.remove();
-      return;
-    }
-    const openBtn = e.target.closest('.pdx-pop-open[data-id]');
-    if (openBtn) { overlay.remove(); selectCard(openBtn.dataset.id); go('predict'); }
-  });
-
-  document.body.appendChild(overlay);
-  requestAnimationFrame(() => overlay.classList.add('open'));
+  _paintPdxCards(sorted);
 }
 
 // Promo/special cards store cn as 0 when the collector number is alphanumeric (e.g. "SV49").
@@ -30231,7 +25433,7 @@ function _pdxImgCN(card) {
   return base.startsWith(prefix) ? base.slice(prefix.length) : '';
 }
 
-function _paintPdxCards(sorted, owned) {
+function _paintPdxCards(sorted) {
   const list = document.getElementById('pdxCardsList');
   if (!list) return;
 
@@ -30259,36 +25461,15 @@ function _paintPdxCards(sorted, owned) {
   }
 
   list.innerHTML = filtered.map(c => {
-    const lang     = c.lang || 'EN';
-    const setName  = setsData?.[c.sc]?.name || c.sc || '';
-    const priceUSD = getCurrentPrice(c) || 0;
-    const priceStr = priceUSD > 0.01 ? fmtGBP(priceUSD) : '';
-    const isOwned  = owned.has(c.i);
-    const jpTag    = c.nj ? `<span class="pdx-card-jp">${c.nj}</span>` : '';
-    const thumbEl  = `<img class="pdx-card-thumb" src="${getCardImg(c)}" alt="" loading="lazy" onerror="this.style.opacity='0'">`;
-    return `<div class="pdx-card-row${isOwned ? ' pdx-owned' : ''}" data-id="${c.i}">` +
-      thumbEl +
-      `<span class="pdx-card-lang pdx-lang-${lang.toLowerCase()}">${lang}</span>` +
-      `<div class="pdx-card-info">` +
-        `<span class="pdx-card-name">${c.n}${jpTag}</span>` +
-        `<span class="pdx-card-set">${setName}</span>` +
-      `</div>` +
-      `<span class="pdx-card-price">${priceStr}</span>` +
-      (isOwned ? '<span class="pdx-owned-dot" title="In collection">●</span>' : '') +
-      `<button class="pdx-pop-btn" data-id="${c.i}" type="button" title="Quick view" aria-label="Quick view">⊕</button>` +
-      `</div>`;
+    const setName = setsData?.[c.sc]?.name || c.s || c.sc || '', usd = getCurrentPrice(c) || 0;
+    return `<div class="wl-row" data-id="${c.i}" role="link" tabindex="0">${_thumb(c)}
+      <div class="wl-main"><div class="wl-name">${esc(c.n)}${_langTag(c)}${c.nj ? `<span class="sr-jp">${esc(c.nj)}</span>` : ''}</div>
+        <div class="wl-sub"><span class="wl-set">${esc([setName, c.cn ? '#' + c.cn : ''].filter(Boolean).join(' '))}</span></div></div>
+      <div class="wl-col wl-now">${usd > 0.01 ? `<b>${fmtShort(usdToGbp(usd))}</b><span>raw</span>` : '<b>—</b><span>no price</span>'}</div>
+      <button class="wl-eye${wlEntry(c.i) ? ' is-on' : ''}" type="button" data-watch="${esc(c.i)}" aria-pressed="${!!wlEntry(c.i)}" aria-label="Watch ${esc(c.n)}">${_ICON_EYE}</button></div>`;
   }).join('');
 
-  list.addEventListener('click', (e) => {
-    // Pop-out button — show quick preview without navigating
-    const popBtn = e.target.closest('.pdx-pop-btn[data-id]');
-    if (popBtn) { e.stopPropagation(); _pdxShowPopout(popBtn.dataset.id); return; }
-    // Row click — open in Cards page
-    const row = e.target.closest('.pdx-card-row[data-id]');
-    if (!row) return;
-    selectCard(row.dataset.id);
-    go('predict');
-  });
+  list.onclick = _rowClick;
 }
 
 
