@@ -439,6 +439,10 @@ const RAW_SHARE = [
   { from: 2002, lp: [0.73, 0.62, 0.90], mp: [0.60, 0.50, 0.75], hp: [0.40, 0.28, 0.58], dmg: [0.38, 0.30, 0.50], any: 0.73 },
   { from: 0, lp: [0.72, 0.64, 0.88], mp: [0.55, 0.46, 0.67], hp: [0.42, 0.33, 0.54], dmg: [0.35, 0.29, 0.45], any: 0.53 },
 ];
+// A market price is an average of past sales, and on a card that rarely sells it can
+// be one odd sale: 1st Edition Dark Charizard read $266 with the cheapest copy listed
+// at $900. If nobody will sell within half as much again, it is not a price to act on.
+const buyable = (market, low) => market > 0 && !(low > market * 1.5);
 const rawShare = year => RAW_SHARE.find(x => year >= x.from) || RAW_SHARE[2];
 
 // The condition a raw listing claims: nm, lp, mp, hp, dmg, or '' when it does not
@@ -478,5 +482,5 @@ function record(tips, priceNow, now = Date.now()) {
   return out;
 }
 
-root.Pickups = { RAW_SHARE, rawShare, conditionOf, rateFrom, FIRST_YEAR, BY_YEAR, BY_HOLD, SELL_FEE, RULES, SETTLE_DAYS, phi, groupOf, punt, WEIGH, LADDER, cheapness, signals, jump, HITS, BANDS, bandOf, confidence, payFor, HEDGE, together, gradeOf, identify, labelCheck, landed, assess, record };
+root.Pickups = { buyable, RAW_SHARE, rawShare, conditionOf, rateFrom, FIRST_YEAR, BY_YEAR, BY_HOLD, SELL_FEE, RULES, SETTLE_DAYS, phi, groupOf, punt, WEIGH, LADDER, cheapness, signals, jump, HITS, BANDS, bandOf, confidence, payFor, HEDGE, together, gradeOf, identify, labelCheck, landed, assess, record };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

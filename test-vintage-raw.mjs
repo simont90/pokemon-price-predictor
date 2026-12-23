@@ -17,6 +17,8 @@ globalThis.fetch = async u => {
     { productId: g * 10 + 1, marketPrice: 50, subTypeName: 'Reverse Holofoil' },
     { productId: g * 10 + 2, marketPrice: 4, subTypeName: 'Holofoil' },
     { productId: g * 10 + 3, marketPrice: null, subTypeName: 'Holofoil' },
+    { productId: g * 10 + 4, marketPrice: 265.83, lowPrice: 899.99, subTypeName: '1st Edition Holofoil' },
+    { productId: g * 10 + 5, marketPrice: 387.74, lowPrice: 274.64, subTypeName: 'Holofoil' },
   ] });
 };
 const RealDate = Date, at = iso => { const n = RealDate.parse(iso); globalThis.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [n])); } static now() { return n; } }; };
@@ -30,8 +32,11 @@ r = await get();
 t('one call a set', calls === 13, calls);
 t('answers with today', r.status === 200 && r.readings.length === 1 && r.readings[0].d === '2026-12-21', r.readings?.length);
 t('unlimited, first edition and shadowless are told apart', r.readings[0].p['6040|0'] === 100 && r.readings[0].p['6040|1'] === 300 && r.readings[0].p['16630|2'] === 100 && !('16630|0' in r.readings[0].p));
-t('reverse holos, cheap cards and blanks are left out', Object.keys(r.readings[0].p).length === 26, Object.keys(r.readings[0].p).length);
+t('a price nobody will sell at is left out', !('6044|1' in r.readings[0].p) && r.readings[0].p['6045|0'] === 387.74);
+t('readings say which rules they follow', r.readings[0].v === 2);
+t('reverse holos, cheap cards and blanks are left out', Object.keys(r.readings[0].p).length === 39, Object.keys(r.readings[0].p).length);
 t('the page may read it', !!r.cors);
+{ const k = [...kv.keys()][0]; kv.set(k, JSON.stringify(JSON.parse(kv.get(k)).map(({ v, ...x }) => x))); calls = 0; at('2026-12-21T12:00:00Z'); r = await get(); t('a reading from before the rule is replaced at once', calls === 13 && r.readings.length === 1 && r.readings[0].v === 2, calls); }
 calls = 0; at('2026-12-23T10:00:00Z'); await get();
 t('two days on it answers from the store', calls === 0, calls);
 price = 120; at('2026-12-28T10:00:00Z'); r = await get();

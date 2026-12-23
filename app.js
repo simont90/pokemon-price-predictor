@@ -997,6 +997,17 @@ function _rawOf(lp, id) {
   const cat = id && _catalogueTcg(id);
   return (cat && cat.usd) || lp.pcUngraded || lp.market || lp.mid || lp.avg7 || lp.cmTrend || 0;
 }
+// What a raw copy of this print costs, in dollars; 0 when nothing says. Anything on
+// the card page asks this, not getCurrentPrice(), which only knows Unlimited: the
+// table priced a 1st Edition Dark Charizard at £308 under a headline of £860.
+function rawUSDFor(card, print) {
+  if (!card) return 0;
+  if (!print || print === 'unlimited') return getCurrentPrice(card);
+  const own = +(getHoldOverridesForCard(overrideIdFor(card, print)) || {}).raw || 0;
+  const pc = print === '1sted' ? _getCached1edPrice(card.i) : print === 'shadowless' ? _getCachedShadowlessPrice(card.i) : null;
+  return own / usdToGbp(1) || collectrRawUSD(card, print) || _studyGradeUSD(card, 'raw', print) || _vintageRawUSD(card, print) || (pc && pc.pcUngraded) || 0;
+}
+// The Unlimited price, whichever print is on screen: lists and the watchlist read it.
 function getCurrentPrice(card) {
   // Collectr leads on graded and PriceCharting leads on raw, and the split is
   // deliberate. Collectr's ungraded figure is not the number Collectr's own
@@ -1020,7 +1031,7 @@ function getCurrentPrice(card) {
   const _pcNA = (typeof pcIsUnavailable === 'function') && card.i && pcIsUnavailable(card.i);
   if (_pcNA) {
     const _crOnly = (typeof collectrRawUSD === 'function')
-      ? collectrRawUSD(card, (typeof _marketPCVariant !== 'undefined' && _marketPCVariant) || 'unlimited') : 0;
+      ? collectrRawUSD(card, 'unlimited') : 0;
     if (_crOnly > 0) return _crOnly;
   }
 
@@ -1036,7 +1047,7 @@ function getCurrentPrice(card) {
   }
   // Collectr's ungraded price, kept as a fallback rather than the lead.
   const _crRaw = (typeof collectrRawUSD === 'function')
-    ? collectrRawUSD(card, (typeof _marketPCVariant !== 'undefined' && _marketPCVariant) || 'unlimited') : 0;
+    ? collectrRawUSD(card, 'unlimited') : 0;
   if (_crRaw > 0) return _crRaw;
 
   // Fallback to static
@@ -3432,7 +3443,7 @@ function _refreshLiveHeadline() {
 function _headlineRaw(lp) {
   const print = _marketPCVariant || 'unlimited', cr = print === 'unlimited' ? 0 : collectrRawUSD(selectedCard, print);
   if (cr > 0) return { usd: cr, src: 'Collectr' };
-  const usd = print === 'unlimited' ? getCurrentPrice(selectedCard) : lp.pcUngraded || 0;
+  const usd = rawUSDFor(selectedCard, print);
   return { usd, src: print === 'unlimited' && (lp.tcgMarket > 0 || _catalogueTcg(selectedCard.i)) ? 'near mint' : 'average of raw copies' };
 }
 
@@ -4444,7 +4455,7 @@ async function _loadCardAiBrief(card) {
   txt.innerHTML = '<span class="cd-ai-loading">Generating brief…</span>';
   wrap.style.display = '';
 
-  const rawUSD   = getCurrentPrice(card) || 0;
+  const rawUSD   = rawUSDFor(card, _shownPrintFor(card)) || 0;
   const rawGBP   = usdToGbp(rawUSD);
   const anchor   = getPsa10Anchor(card);
   const psa10GBP = usdToGbp(anchor.usd);
@@ -4752,7 +4763,7 @@ function _renderCardInsightsGrid(card, signal, pullCost, desirability) {
   const grSub = document.getElementById('ciGradeSub');
   if (grEl) {
     try {
-      const rawGBP   = usdToGbp(getCurrentPrice(card) || 0);
+      const rawGBP   = usdToGbp(rawUSDFor(card, _shownPrintFor(card)) || 0);
       const anchor   = getPsa10Anchor(card);
       const psa10GBP = usdToGbp(anchor.usd);
       const ratio    = rawGBP > 0 ? psa10GBP / rawGBP : 0;
@@ -4804,7 +4815,7 @@ function _renderCardInsightsGrid(card, signal, pullCost, desirability) {
     else if (signal === 'GRADE')      tags.push({label: 'GRADE', cls: 'stag-green'});
     else                              tags.push({label: 'HOLD', cls: 'stag-yellow'});
     try {
-      const rawGBP = usdToGbp(getCurrentPrice(card) || 0);
+      const rawGBP = usdToGbp(rawUSDFor(card, _shownPrintFor(card)) || 0);
       const psa10GBP = usdToGbp(getPsa10Anchor(card).usd);
       const ratio = rawGBP > 0 ? psa10GBP / rawGBP : 0;
       if (ratio >= 2.5) tags.push({label: 'GRADE ROI', cls: 'stag-green'});
@@ -4968,9 +4979,7 @@ function renderCardPageHead(card) {
 
   // Same source the Live Market Price headline uses. A chosen print shows its
   // own raw price or a dash: Unlimited's under a 1st Edition label is wrong.
-  const _pr = _activePrintVariant || 'unlimited', _pv = _pr === '1sted' ? _getCached1edPrice(card.i) : _pr === 'shadowless' ? _getCachedShadowlessPrice(card.i) : null;
-  const usd = _pr === 'unlimited' ? getCurrentPrice(card)
-    : (+(getHoldOverridesForCard(overrideIdFor(card, _pr)) || {}).raw || 0) / usdToGbp(1) || (_pv && _pv.pcUngraded) || collectrRawUSD(card, _pr) || _studyGradeUSD(card, 'raw', _pr);
+  const usd = rawUSDFor(card, _activePrintVariant);
   const priceEl = document.getElementById('cdPhPrice');
   if (priceEl) priceEl.textContent = usd > 0 ? fmtGBP(usd) : '—';
 
@@ -7759,7 +7768,8 @@ function setupIdeas() {
 // =============================================================
 
 function _cardStrategies(card) {
-  return _renderedStrategies && _renderedStrategies.cardId === card.i ? _renderedStrategies : null;
+  // Rows worked out for another print are not this print's: better none than those.
+  return _renderedStrategies && _renderedStrategies.cardId === card.i && _renderedStrategies.variant === (_activePrintVariant || 'unlimited') ? _renderedStrategies : null;
 }
 
 // The grade the decision block is talking about: the one tapped in the ladder,
@@ -7879,20 +7889,33 @@ function _studyGradeUSD(card, g, print) {
   return r && Date.now() - Date.parse(VINTAGE_PEERS.asOf) < 120 * 86400000 ? r[2][at] || 0 : 0;
 }
 
+// The graph's own near mint price, so a card opened from it shows a price at once
+// instead of a dash until Collectr answers. Same shelf life as the rest of the file.
+function _vintageRawUSD(card, print) {
+  const p = _rawPeers(), q = p.by && p.by.get(card.i + '|' + print);
+  return q && Date.now() - p.at < 120 * 86400000 ? q.usd : 0;
+}
+
 // Raw rows with their year and since-2024 moves. Newer readings from our own
 // server are used when it has them.
 function _rawPeers() {
   if (_rawMemo || typeof VINTAGE_PEERS === 'undefined') return _rawMemo || { rows: [], mid: 0 };
   if (!_vintRaw) { try { _vintRaw = JSON.parse(localStorage.getItem(VINTAGE_RAW_KEY) || 'null'); } catch {} }
-  const more = ((_vintRaw && _vintRaw.readings) || []).filter(r => Date.parse(r.d) > _RAW_DATES[_RAW_DATES.length - 1]).map(r => [Date.parse(r.d), r.p]);
+  // v 2 readings leave out prices nobody can buy at (Pickups.buyable). Older ones do
+  // not, and put a 1st Edition Base Charizard on the graph at $500.
+  const more = ((_vintRaw && _vintRaw.readings) || []).filter(r => r.v >= 2 && Date.parse(r.d) > _RAW_DATES[_RAW_DATES.length - 1]).map(r => [Date.parse(r.d), r.p]);
   const rows = VINTAGE_PEERS.raw.map(r => {
     const s = _RAW_DATES.map((t, i) => [t, r[3 + i]]);
     for (const [t, p] of more) s.push([t, p[`${r[2]}|${r[1]}`] || 0]);
-    const have = s.filter(x => x[1] > 0), now = have[have.length - 1], then = now[0] - 365 * 86400000;
+    if (!(s[s.length - 1][1] > 0)) return null;            // no price now: not something to buy
+    // A reading more than double, or under half, of the ones either side is one odd
+    // sale, like a $55 between $444 and $350. A slide over several readings is kept.
+    const seen = s.filter(x => x[1] > 0), odd = (a, b, c) => (b > 2 * a && b > 2 * c) || (b < a / 2 && b < c / 2);
+    const have = seen.filter((x, i) => !i || i === seen.length - 1 || !odd(seen[i - 1][1], x[1], seen[i + 1][1])), now = have[have.length - 1], then = now[0] - 365 * 86400000;
     const was = have.reduce((a, b) => Math.abs(b[0] - then) < Math.abs(a[0] - then) ? b : a);
     return { id: r[0], print: _PEER_PRINTS[r[1]], usd: now[1], y1: Math.abs(was[0] - then) < 50 * 86400000 ? (now[1] / was[1] - 1) * 100 : null,
       y5: r[3] > 0 ? (now[1] / r[3] - 1) * 100 : null, sd: r[9], fall: r[10] };
-  });
+  }).filter(Boolean);
   const mid = Math.log(1 + (_mid(rows.map(r => r.y1)) || 0) / 100);
   for (const r of rows) r.room = r.y1 == null ? null : mid - Math.log(1 + r.y1 / 100);
   return (_rawMemo = { rows, by: new Map(rows.map(r => [r.id + '|' + r.print, r])), mid, at: Math.max(...rows.length ? [_RAW_DATES[5]] : [0], ...more.map(m => m[0])) });
@@ -8276,7 +8299,8 @@ function renderCardLadder(card) {
   const rows = rs ? rs.strategies.filter(s => !s.na && s.today > 0 && s.key !== 'ace'
     && !(s.estimated && s.grade < 7 && /^psa/.test(s.key))) : [];
   if (!rows.length) {
-    host.innerHTML = '<p class="cv-none">No grade prices for this card yet. They appear once a source has a sale to report.</p>';
+    const pr = _activePrintVariant || 'unlimited';
+    host.innerHTML = `<p class="cv-none">No ${pr === 'unlimited' ? 'grade' : pr === '1sted' ? '1st Edition' : 'Shadowless'} prices for this card yet. They appear once a source has a sale to report.</p>`;
     return;
   }
   const medalOf = k => ['gold', 'silver', 'bronze'].find(m => rs.medals && rs.medals[m] && rs.medals[m].key === k);
@@ -13269,7 +13293,7 @@ function renderPsaGradeRange(card, pullCost, desirability) {
     }
   }
 
-  const rawPriceUSD = getCurrentPrice(card);
+  const rawPriceUSD = rawUSDFor(card, _shownPrintFor(card));
   const grades = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
 
   // Use cached pop/sales data if available — applied to projectGradePrice for liquidity discounts
@@ -13661,7 +13685,7 @@ function nearMintUSD(card, print = 'unlimited') {
     const cat = _catalogueTcg(card.i);
     if (cat) return cat.usd;
   }
-  return _studyGradeUSD(card, 'raw', print) || collectrRawUSD(card, print) || 0;
+  return collectrRawUSD(card, print) || _studyGradeUSD(card, 'raw', print) || _vintageRawUSD(card, print) || 0;
 }
 const COND_NAME = { nm: 'Near mint', lp: 'Lightly played', mp: 'Moderately played', hp: 'Heavily played', dmg: 'Damaged' };
 const COND_LOOK = { nm: 'Clean', lp: 'Light edge wear', mp: 'Clear wear', hp: 'Creases, scuffs' };
@@ -14500,7 +14524,7 @@ function renderMarketplaceScan(card, pullCost, desirability) {
   // the other-language version of the same card without leaving the section.
   renderMarketplaceCpChip(card, section);
 
-  const rawPriceUSD = getCurrentPrice(card);
+  const rawPriceUSD = rawUSDFor(card, _shownPrintFor(card));
   const grades = [
     { label: 'Raw',    g: 'raw', todayUSD: rawPriceUSD || (psa10Price * 0.10) },
     { label: 'PSA 7',  g: 7,     todayUSD: gradePriceUSD(card, 7, psa10Price) },
@@ -15791,7 +15815,7 @@ async function fetchLiveDeals(card, opts) {
   const topStatus = $('mktLiveStatus');
   if (!workerUrl || !card) { if (wrap) wrap.style.display = 'none'; return; }
 
-  const rawPriceUSD = getCurrentPrice(card);
+  const rawPriceUSD = rawUSDFor(card, _shownPrintFor(card));
   // Use getPsa10Anchor() for rarity-aware estimation when no tracked/live price exists.
   const psa10Price = getPsa10Anchor(card).usd;
   wrap.style.display = 'block';
@@ -16231,7 +16255,7 @@ function _lowGradeWorth(odds, rungs, rawUSD) {
 
 function computeHoldCore(card) {
   if (!card) return { ok: false };
-  const anchor = getPsa10Anchor(card);
+  const anchor = getPsa10Anchor(card, { ignoreVariant: true });
   const psa10Price = anchor && anchor.usd;
   const rawUSD = getCurrentPrice(card);
   if (!psa10Price || psa10Price <= 0 || !rawUSD || rawUSD <= 0) return { ok: false };
@@ -16872,7 +16896,7 @@ function renderHoldStrategy(card) {
   if (!section || !card) return;
   const anchor = getPsa10Anchor(card);
   let psa10Price = anchor.usd;
-  let rawUSD = getCurrentPrice(card);
+  let rawUSD = getCurrentPrice(card), rawUnknown = false;
 
   // Variant override: if a non-Unlimited variant is selected and the card is eligible,
   // swap psa10Price with the cached variant PSA 10 price.
@@ -16886,18 +16910,11 @@ function renderHoldStrategy(card) {
     const _vOvr = (getHoldOverridesForCard(overrideIdFor(card, _holdStratVariant)) || {}).psa10;
     if (_vd?.pcPsa10 > 0) {
       psa10Price = _vd.pcPsa10;
-      // The raw row has to move to this print as well. Left on the Unlimited
-      // raw it projected the wrong card entirely: a Shadowless Base Mewtwo
-      // entered at its own raw price but growing from the Unlimited one, which
-      // showed as an £198 buy with a £30 five-year target and an −85% return.
-      if (_vd.pcUngraded > 0) rawUSD = _vd.pcUngraded;
     }
     else if (_vOvr > 0) {
       // `fx` is declared further down this function, so compute the rate here.
       const _fxNow = (typeof fxRate === 'number' && fxRate > 0) ? fxRate : 0.79;
       psa10Price = _vOvr / _fxNow;
-      const _rawOvr = (getHoldOverridesForCard(overrideIdFor(card, _holdStratVariant)) || {}).raw;
-      if (_rawOvr > 0) rawUSD = _rawOvr / _fxNow;
     }
     else {
       // Collectr prices per print on its own, and leads on every PSA grade it
@@ -16910,9 +16927,16 @@ function renderHoldStrategy(card) {
            (typeof _collectrGradeUSD === 'function' && _collectrGradeUSD(card, 10, _holdStratVariant) > 0)
         || (typeof collectrRawUSD    === 'function' && collectrRawUSD(card, _holdStratVariant)    > 0);
       // The comparison file has some 1st Edition ladders nobody else could give.
-      const _own10 = _studyGradeUSD(card, 10, _holdStratVariant), _ownRaw = _studyGradeUSD(card, 'raw', _holdStratVariant);
-      if (_own10 > 0) { psa10Price = _own10; if (_ownRaw > 0) rawUSD = _ownRaw; }
+      const _own10 = _studyGradeUSD(card, 10, _holdStratVariant);
+      if (_own10 > 0) psa10Price = _own10;
       if (!_crHasPrint && !(_own10 > 0)) _holdStratVariant = 'unlimited'; // no source can price this print
+    }
+    // The raw row moves with the print. Left on the Unlimited price it projected
+    // the wrong card. With no raw price for this print the raw rows are dropped;
+    // the stand-in only keeps the sums below from dividing by nothing.
+    if (_holdStratVariant !== 'unlimited') {
+      const _own = rawUSDFor(card, _holdStratVariant);
+      if (_own > 0) rawUSD = _own; else rawUnknown = true;
     }
   }
 
@@ -16934,6 +16958,8 @@ function renderHoldStrategy(card) {
     section.style.display = 'none';
     const cpHost = $('holdCounterpartCompare');
     if (cpHost) { cpHost.style.display = 'none'; cpHost.innerHTML = ''; }
+    _renderedStrategies = null;
+    try { renderCardDecision(card); } catch (e) { console.error(e); }
     return;
   }
   section.style.display = 'block';
@@ -17214,6 +17240,7 @@ function renderHoldStrategy(card) {
     gamble: gradingFeeUSD + gradingMaterialsUSD,
     ace:    aceFeeUSD_r   + gradingMaterialsUSD,
   });
+  if (rawUnknown) for (const s of strategies) if (['raw', 'gamble', 'ace'].includes(s.key) && !s.overridden) s.na = true;
 
   // ── Round trip ───────────────────────────────────────────────────────────
   // Profit was card value against future card value: neither end was a price
@@ -17269,7 +17296,7 @@ function renderHoldStrategy(card) {
   _renderedStrategies = {
     medals: null,             // filled in once the picks below are made
     cardId: card.i,
-    variant: (typeof _activePrintVariant !== 'undefined') ? _activePrintVariant : 'unlimited',
+    variant: _oddsPrint,      // the print these prices are for, which is not always the one tapped
     strategies,
   };
   // The most to pay is where the score stops being green, on every screen.
@@ -19189,6 +19216,9 @@ const PSA10_FROM_RAW = {
 // follow whichever variant is currently selected or both rows read the same.
 function getPsa10Anchor(card, opts) {
   if (!card) return { usd: 0, source: 'none' };
+  // The print on screen belongs to the open card. Asked about any other card, or by
+  // a list, the answer is Unlimited.
+  const _print = !(opts && opts.ignoreVariant) && selectedCard && card.i === selectedCard.i && _marketPCVariant || 'unlimited';
   // Variant (1st Ed / Shadowless) price takes top priority when active
   if (!(opts && opts.ignoreVariant)
       && _livePriceVariant && selectedCard && card.i === selectedCard.i && _livePriceVariant.pcPsa10 > 0) {
@@ -19204,8 +19234,7 @@ function getPsa10Anchor(card, opts) {
   // card — $3.97 raw, $49.50 PSA 10 — against a real market of $85 raw and $218
   // PSA 10, and every grade, ROI and projection was built on that.
   {
-    const _crPrint = (typeof _marketPCVariant !== 'undefined' && _marketPCVariant) || 'unlimited';
-    const cr10 = (typeof _collectrGradeUSD === 'function') ? _collectrGradeUSD(card, 10, _crPrint) : 0;
+    const cr10 = (typeof _collectrGradeUSD === 'function') ? _collectrGradeUSD(card, 10, _print) : 0;
     if (cr10 > 0) return { usd: cr10, source: 'collectr' };
   }
   // Live PriceCharting PSA 10 for the currently-selected card
@@ -19218,7 +19247,7 @@ function getPsa10Anchor(card, opts) {
   const cached = (typeof getCachedPrice === 'function') ? getCachedPrice(card.i) : null;
   if (cached && cached.pcPsa10 > 0) return { usd: cached.pcPsa10, source: 'live' };
   // Last month's sales from the comparison file, for the 41 cards in it
-  const own10 = _studyGradeUSD(card, 10, (typeof _marketPCVariant !== 'undefined' && _marketPCVariant) || 'unlimited');
+  const own10 = _studyGradeUSD(card, 10, _print);
   if (own10 > 0) return { usd: own10, source: 'tracked' };
   // Fall back to static database value
   if (card.p10 && card.p10 > 0) return { usd: card.p10, source: 'tracked' };
@@ -22503,7 +22532,7 @@ function renderHoldOverridePanel(card) {
   const rawUSD = (typeof getCurrentPrice === 'function') ? getCurrentPrice(card) : null;
   function fvGBP(grade) {
     if (grade === 'raw') {
-      if (ladderHas && printLadder.rawGBP > 0) return printLadder.rawGBP;
+      if (print !== 'unlimited') return collectrRawUSD(card, print) * fx || _studyGradeUSD(card, 'raw', print) * fx || (ladderHas && printLadder.rawGBP) || null;
       return rawUSD ? rawUSD * fx : null;
     }
     const g = parseInt(grade.replace('psa', ''), 10);
@@ -26283,7 +26312,7 @@ async function _showCardAiOverlay(card) {
   document.body.style.overflow = 'hidden';
 
   // Prices
-  const rawUSD   = getCurrentPrice(card) || 0;
+  const rawUSD   = rawUSDFor(card, _shownPrintFor(card)) || 0;
   const rawGBP   = usdToGbp(rawUSD);
   const anchor   = getPsa10Anchor(card);
   const psa10GBP = usdToGbp(anchor.usd);

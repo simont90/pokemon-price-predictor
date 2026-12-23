@@ -338,6 +338,11 @@ The worker is a single file: `worker-paste-this.js` in this repo. To change it:
     same figure, so the graph ends where the headline is. PriceCharting's raw average
     mixes in played copies and only fills gaps; do not blend it back in, because the
     result matches nothing else on the page.
+  - **On the card page, ask `rawUSDFor(card, print)` for a raw price**, never
+    `getCurrentPrice()`, which is Unlimited only and is for lists. The table priced a 1st
+    Edition Dark Charizard raw at £308 under a headline of £860, and costed grading from
+    it. A print with no raw price drops its raw rows, and one with no prices at all shows
+    none (`_cardStrategies` checks the print): Unlimited's never stand in.
   - The graph draws the print on screen or nothing (`_phSeries`). It used to draw every
     print when the chosen one was missing.
   - **"Not on PriceCharting" has to hold everywhere, not just at the lookup.**
@@ -688,6 +693,13 @@ It and `LADDER` are dated December 2026 and age: prices in it stop being used as
 prices after 120 days (`_studyGradeUSD`), and `GET /vintage-raw` on the worker
 refreshes the raw ones every three days. `betPeers(key)` joins the file with any
 card opened here, and gives the ranks in brackets.
+
+**A raw market price can be one odd sale.** 1st Edition Dark Charizard read $266 with
+the cheapest copy at $900, and topped the graph as a bargain; 35 of the 393 raw rows
+were like it. `Pickups.buyable(market, low)` drops a price when nobody sells within
+half as much again. The worker applies it to `/vintage-raw` (readings marked `v: 2`;
+the page ignores the rest), and those rows have `now` set to 0 in the data file, which
+keeps them off the graph until a good reading comes. Apply it when remaking the file.
 
 **The graph** (`renderVintageMap`). Up is the chance of a 25% rise in a year; across
 is the rise so far, past year for slabs and since March 2024 for raw, because the

@@ -3813,11 +3813,12 @@ function _d1RowToPrice(r) {
 //   { readings: [{ d: '2026-12-21', p: { '<product>|<print>': dollars } }] }   print: 0 unlimited, 1 first edition, 2 shadowless
 const VINTAGE_GROUPS = [604, 1663, 635, 630, 605, 1373, 1441, 1440, 1396, 1434, 1389, 1444, 1374];
 const VINTAGE_RAW_KEY = 'vintage-raw:v1', VINTAGE_RAW_DAYS = 3, VINTAGE_RAW_KEEP = 14;
+const VINTAGE_RAW_V = 2;   // 2: prices nobody can buy at are left out. The page ignores older readings.
 async function handleVintageRaw(request, env, now = Date.now()) {
   const ch = { ...corsHeaders(request), 'Cache-Control': 'no-store' };
   const kept = (env.SYNC_KV && await env.SYNC_KV.get(VINTAGE_RAW_KEY, 'json').catch(() => null)) || [];
   const last = kept[kept.length - 1];
-  if (last && now - Date.parse(last.d) < VINTAGE_RAW_DAYS * 86400000) return _jsonResp(200, { readings: kept }, ch);
+  if (last && last.v === VINTAGE_RAW_V && now - Date.parse(last.d) < VINTAGE_RAW_DAYS * 86400000) return _jsonResp(200, { readings: kept }, ch);
   const p = {};
   const got = await Promise.all(VINTAGE_GROUPS.map(async g => {
     try {
@@ -3825,6 +3826,7 @@ async function handleVintageRaw(request, env, now = Date.now()) {
       if (!r.ok) return false;
       for (const x of (await r.json()).results || []) {
         if (!(x.marketPrice >= 10) || !/Holofoil/.test(x.subTypeName) || /Reverse/.test(x.subTypeName)) continue;
+        if (!Pickups.buyable(x.marketPrice, x.lowPrice)) continue;
         p[`${x.productId}|${/1st/.test(x.subTypeName) ? 1 : g === 1663 ? 2 : 0}`] = x.marketPrice;
       }
       return true;
@@ -3833,7 +3835,7 @@ async function handleVintageRaw(request, env, now = Date.now()) {
   // Half a reading would make the missing sets look unpriced.
   if (!got.every(Boolean)) return _jsonResp(kept.length ? 200 : 502, kept.length ? { readings: kept } : { error: 'tcgcsv.com did not answer for every set.' }, ch);
   const d = new Date(now).toISOString().slice(0, 10), same = last && last.d.slice(0, 7) === d.slice(0, 7);
-  const readings = [...(same ? kept.slice(0, -1) : kept), { d, p }].slice(-VINTAGE_RAW_KEEP);
+  const readings = [...(same ? kept.slice(0, -1) : kept), { d, p, v: VINTAGE_RAW_V }].slice(-VINTAGE_RAW_KEEP);
   if (env.SYNC_KV) await env.SYNC_KV.put(VINTAGE_RAW_KEY, JSON.stringify(readings)).catch(() => {});
   return _jsonResp(200, { readings }, ch);
 }
