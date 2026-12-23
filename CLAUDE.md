@@ -66,6 +66,10 @@ each re-ranked the same cards. Old hashes still resolve through `go()`.
   what they sell for. See "Pickups and phone alerts".
 - **Ideas → Graph** plots old holos: chance of a 25% rise in a year against how
   far each has already risen, for raw and PSA 7 to 10. See "The score".
+- **"Max per card" governs every Ideas tab.** A new list there filters on
+  `getMaxBudgetGBP()` and says how many it left out if that could confuse. It saves
+  as you type and on leaving the box: the iPhone number pad has no Enter key, so an
+  input must never wait for one unless it has a visible button beside it.
 - **Ideas → Slabs** lists slabs worth buying already graded, then raw cards
   worth grading yourself. Both come from `slabOrRaw()`.
 - **Card page tabs:** Overview, Listings, Strategy, Details. Overview is the

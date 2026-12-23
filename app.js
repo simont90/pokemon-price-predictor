@@ -7474,12 +7474,13 @@ function renderPickups() {
   const el = $('pkList');
   if (!el) return;
   const s = _pkStore(), order = { alert: 0, check: 1, good: 2, fair: 3 };
-  const live = s.items.filter(x => order[x.level] != null).sort((a, b) => order[a.level] - order[b.level] || b.off - a.off);
+  const cap = getMaxBudgetGBP(), known = s.items.filter(x => order[x.level] != null), over = known.filter(x => x.pay > cap && x.level !== 'fair').length;
+  const live = known.filter(x => x.pay <= cap).sort((a, b) => order[a.level] - order[b.level] || b.off - a.off);
   const cheap = live.filter(x => x.level !== 'fair'), fair = live.filter(x => x.level === 'fair');
   const last = Math.max(0, ...Object.values(s.at)), wrong = s.items.filter(x => x.wrong).length;
   const n = Object.values(s.at).filter(t => Date.now() - t < 86400000).length;
   $('pkStatus').innerHTML = _pkBusy ? `<span id="pkProgress">Checking ${_pkBusy.done} of ${_pkBusy.total}…</span>`
-    : `<span>${last ? `${n} checked, last ${_timeAgo(Date.now() - last)}.${wrong ? ` ${wrong} thrown out: wrong label.` : ''}` : 'PSA slabs on eBay UK, against what they sell for.'}</span>`;
+    : `<span>${last ? `${n} checked, last ${_timeAgo(Date.now() - last)}.${wrong ? ` ${wrong} thrown out: wrong label.` : ''}${over ? ` ${over} more over your ${fmtShort(cap)} limit.` : ''}` : 'PSA slabs on eBay UK, against what they sell for.'}</span>`;
   $('pkCheck').disabled = !!_pkBusy;
   const rows = cheap.map(_pkRow), more = fair.map(_pkRow);
   el.innerHTML = (rows.length ? _fitList(rows, 240, 4) : `<div class="home-empty">${_pkBusy ? 'Looking…' : last ? 'Nothing under its going rate. That is normal: most days there is not one.' : 'Tap Check eBay to look through vintage holos. Your watchlist is checked by itself.'}</div>`)
@@ -7698,7 +7699,7 @@ function _renderIdeasGrading() {
 function _renderSlabLists(all) {
   const buyEl = $('slabsBuy'), gradeEl = $('slabsGrade'), closeEl = $('slabsClose');
   if (!buyEl || !gradeEl || !closeEl) return;
-  const fx = usdToGbp(1), seen = new Set(), buy = [], grade = [], close = [];
+  const fx = usdToGbp(1), maxGBP = getMaxBudgetGBP(), seen = new Set(), buy = [], grade = [], close = [];
   const ids = [...wishlist.map(w => w.id), ..._recentCards(), ..._bestBuys(all).slice(0, 80).map(r => r.card.i)];
   for (const id of ids) {
     if (seen.has(id)) continue;
@@ -7707,11 +7708,11 @@ function _renderSlabLists(all) {
     if (!hc || !hc.ok) continue;
     const r = slabOrRaw(card, hc.strategies, 'unlimited');
     if (!r || r.odds.src === 'assumed') continue;
-    if (r.call === 'grade' || r.call === 'close') { if (r.avg > 0) (r.call === 'grade' ? grade : close).push({ card, r }); continue; }
+    if (r.call === 'grade' || r.call === 'close') { if (r.avg > 0 && getCurrentPrice(card) * fx <= maxGBP) (r.call === 'grade' ? grade : close).push({ card, r }); continue; }
     const pick = cardRecommendedBuy(card, fx);
     const s = pick && /^psa/.test(pick.key) && hc.strategies.find(x => x.key === pick.key);
     const c = s && stratConf(card, s, 'unlimited');
-    if (c) buy.push({ card, r, s, c });
+    if (c && s.today * fx <= maxGBP) buy.push({ card, r, s, c });
   }
   buy.sort((a, b) => b.c.score - a.c.score || a.r.p - b.r.p);
   for (const l of [grade, close]) l.sort((a, b) => b.r.p - a.r.p);
@@ -20524,7 +20525,7 @@ function _chaseDip(card) {
 // on the list to watch, not to act on.
 const PULLBACK_MIN_PCT = 15;
 function _homePullbacks(limit = 8) {
-  const out = [];
+  const out = [], maxGBP = getMaxBudgetGBP();
   const seen = new Set();
   const portfolioIds = new Set((portfolio || []).map(x => x.id || x.i).filter(Boolean));
   // Only a card with Collectr data can qualify, and that is a few hundred of
@@ -20556,6 +20557,7 @@ function _homePullbacks(limit = 8) {
     // Owned cards are not buying opportunities — a holding that has fallen
     // belongs in the collection view, not on a list of things to pick up.
     if (portfolioIds.has(c.i)) continue;
+    if (usdToGbp(getCurrentPrice(c) || c.p || 0) > maxGBP) continue;
     seen.add(c.i);
     if (marketKey) seen.add(marketKey);
     const dip = _chaseDip(c);                    // null unless it is a quality card
@@ -20579,7 +20581,7 @@ function renderHomePullbacks() {
   let rows = [];
   try { rows = _homePullbacks(); } catch { rows = []; }
   group.style.display = rows.length ? '' : 'none';
-  if (!rows.length) return;
+  if (!rows.length) { host.innerHTML = ''; return; }
   const nBuy = rows.filter(r => r.buyNow).length;
   if (sub) sub.textContent = `Down ${PULLBACK_MIN_PCT}% or more over 90 days${nBuy ? `, ${nBuy} worth buying now` : ''}`;
   const shown = _ideasShowAll ? rows : rows.slice(0, _isOpenWidth() ? 3 : 1);
@@ -20905,12 +20907,12 @@ function _buildTopAvoidPicks() {
   const fx = (typeof fxRate === 'number' && fxRate > 0) ? fxRate : 0.79;
   const wishIds  = new Set(wishlist.map(w => w.id));
   const watchIds = new Set(watchlist.map(w => w.id));
-  const picks = [];
+  const picks = [], maxGBP = getMaxBudgetGBP();
 
   for (const c of cardData.cards) {
     if (!c.rc || !c.sc) continue; // skip sealed products
     const marketUSD = _recoStaticPrice(c);
-    if (!marketUSD || marketUSD < 8) continue;
+    if (!marketUSD || marketUSD < 8 || marketUSD * fx > maxGBP) continue;
 
     let pullCost = 7.65;
     if (setsData?.[c.sc]) {
@@ -21603,7 +21605,8 @@ function setupPageNav() {
     function applyBudget(gbp, rebuild) {
       const noLimit = !isFinite(gbp) || gbp >= BUDGET_DEFAULT;
       slider.value  = noLimit ? 5000 : Math.min(Math.max(Math.round(gbp), 100), 5000);
-      inputEl.value = noLimit ? '' : Math.round(gbp);
+      const box = noLimit ? '' : String(Math.round(gbp));
+      if (inputEl.value !== box) inputEl.value = box;      // setting it moves the cursor
       localStorage.setItem(BUDGET_KEY, noLimit ? String(BUDGET_DEFAULT) : String(Math.round(gbp)));
       if (rebuild) {
         // Every list on the page reads the limit, so all of them are stale.
@@ -21644,7 +21647,12 @@ function setupPageNav() {
     };
 
     goBtn.addEventListener('click', commitInput);
-    inputEl.addEventListener('keydown', e => { if (e.key === 'Enter') commitInput(); });
+    inputEl.addEventListener('keydown', e => { if (e.key === 'Enter') inputEl.blur(); });
+    // The iPhone's number pad has no Enter key, so waiting for one meant a new limit
+    // was never applied. It counts as you type, and again when you leave the box.
+    let _typing = null;
+    inputEl.addEventListener('input', () => { clearTimeout(_typing); _typing = setTimeout(commitInput, 700); });
+    inputEl.addEventListener('change', () => { clearTimeout(_typing); commitInput(); });
   })();
 
   // Currency selector
